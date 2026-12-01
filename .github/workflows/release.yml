@@ -38,7 +38,7 @@ jobs:
       repository: dynamixel_sdk
       release_repository: ros2-gbp/dynamixel_sdk-release
       version: ${{ needs.release.outputs.version }}
-      distros: humble jazzy kilted lyrical rolling
+      distros: humble jazzy lyrical rolling
       git_user_name: ${{ vars.BLOOM_GIT_NAME }}
       git_user_email: ${{ vars.BLOOM_GIT_EMAIL }}
       signing_key_fingerprint: ${{ vars.BLOOM_GPG_FINGERPRINT }}
