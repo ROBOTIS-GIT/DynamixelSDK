@@ -1,5 +1,17 @@
 # Dynamixel SDK Release Notes
 
+5.0.0 (2026-12-16)
+------------------
+* Add native Optimized Sync Read and DYNAMIXEL HUB support for C++ on Linux and macOS.
+* Use `dynamixel-hub-tcp:` or `dynamixel-hub-udp:` for bridge connections and
+  `dynamixel-hub-svc:` for the UDP configuration service. `dynamixel-hub:` selects TCP.
+* Add optional receive observer and bounded scoped failure capture.
+* Preserve public 4.1.0 serial and Python compatibility fixes.
+* PacketHandler virtual API changed; rebuild C++ consumers with the new library.
+* CMake C++ SONAME changes from 2 to 3. C/Python do not gain the new APIs.
+* Make offline packet tests available through CTest and BUILD_TESTING.
+* Contributors: Wonho Yun, Woojin Wie
+
 4.1.0 (2026-09-14)
 ------------------
 * Added custom baud rate support on macOS via IOSSIOSPEED for rates over 230400 bps

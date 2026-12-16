@@ -16,7 +16,7 @@
 
 ////////////////////////////////////////////////////////////////////////////////
 /// @file The file for Dynamixel packet control
-/// @author Zerom, Leon (RyuWoon Jung)
+/// @author Zerom, Leon (RyuWoon Jung) Hyungyu Kim
 ////////////////////////////////////////////////////////////////////////////////
 
 #ifndef DYNAMIXEL_SDK_INCLUDE_DYNAMIXEL_SDK_PACKETHANDLER_H_
@@ -61,9 +61,16 @@
 #define INST_STATUS             85      // 0x55
 #define INST_SYNC_READ          130     // 0x82
 #define INST_BULK_WRITE         147     // 0x93
-// Fast
+// Fast Sync Read and Fast Bulk Read
 const uint8_t INST_FAST_SYNC_READ = 0x8A;
 const uint8_t INST_FAST_BULK_READ = 0x9A;
+// Optimized Sync Read instruction and option bytes
+const uint8_t INST_OPTIMIZED_SYNC_READ = 0x70;
+const uint8_t OPTIMIZED_SYNC_CONFIG_READ = 0x82;
+const uint8_t OPTIMIZED_SYNC_CONFIG_WRITE = 0x83;
+const uint8_t OPTIMIZED_SYNC_READ = 0x02;
+const uint8_t OPTIMIZED_SYNC_WRITE = 0x03;
+const uint8_t OPTIMIZED_SYNC_READ_AND_WRITE = 0x32;
 
 // Communication Result
 #define COMM_SUCCESS        0         // tx or rx packet communication success
@@ -74,6 +81,7 @@ const uint8_t INST_FAST_BULK_READ = 0x9A;
 #define COMM_RX_WAITING     (-3000)   // Now recieving status packet
 #define COMM_RX_TIMEOUT     (-3001)   // There is no status packet
 #define COMM_RX_CORRUPT     (-3002)   // Incorrect status packet
+#define COMM_DEVICE_REJECTED (-3003)  // Valid group configuration reply with an instruction error
 #define COMM_NOT_AVAILABLE  (-9000)   //
 
 namespace dynamixel
@@ -606,6 +614,16 @@ class WINDECLSPEC PacketHandler
   virtual int bulkWriteTxOnly (PortHandler *port, uint8_t *param, uint16_t param_length) = 0;
 
   virtual int fastSyncReadTx(PortHandler *port, uint16_t start_address, uint16_t data_length, uint8_t *param, uint16_t param_length) = 0;
+  /// @brief Protocol 2.0 only (INST_OPTIMIZED_SYNC_READ + Option 0x82 or 0x83).
+  /// @param config_option OPTIMIZED_SYNC_CONFIG_READ (0x82) or OPTIMIZED_SYNC_CONFIG_WRITE (0x83)
+  /// @param length read byte count (read config) or write byte count (write config)
+  virtual int optimizedSyncConfigTx(PortHandler *port, uint8_t config_option, uint16_t address, uint16_t length, uint8_t *id_list, uint16_t id_count) = 0;
+  /// @brief Protocol 2.0 only (INST_OPTIMIZED_SYNC_READ + Option 0x02).
+  virtual int optimizedSyncReadTx(PortHandler *port, uint16_t read_data_length, uint16_t id_count) = 0;
+  /// @brief Protocol 2.0 only (INST_OPTIMIZED_SYNC_READ + Option 0x03).
+  virtual int optimizedSyncWriteTx(PortHandler *port, uint8_t *data_block, uint16_t data_block_length) = 0;
+  /// @brief Protocol 2.0 only (INST_OPTIMIZED_SYNC_READ + Option 0x32).
+  virtual int optimizedSyncReadAndWriteTx(PortHandler *port, uint8_t *data_block, uint16_t data_block_length, uint16_t read_data_length, uint16_t id_count, uint32_t return_delay_usec) = 0;
   virtual int fastBulkReadTx(PortHandler *port, uint8_t *param, uint16_t param_length) = 0;
 };
 

@@ -29,6 +29,7 @@
 #include "group_sync_write.h"
 #include "group_fast_sync_read.h"
 #include "group_fast_bulk_read.h"
+#include "group_opt_sync_read.h"
 #include "packet_handler.h"
 #include "port_handler.h"
 

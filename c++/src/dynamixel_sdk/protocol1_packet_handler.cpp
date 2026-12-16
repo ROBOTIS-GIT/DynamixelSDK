@@ -770,6 +770,44 @@ int Protocol1PacketHandler::fastSyncReadTx(PortHandler *port, uint16_t start_add
     return COMM_NOT_AVAILABLE;
 }
 
+int Protocol1PacketHandler::optimizedSyncConfigTx(PortHandler *port, uint8_t config_option, uint16_t address, uint16_t length, uint8_t *id_list, uint16_t id_count)
+{
+  (void)port;
+  (void)config_option;
+  (void)address;
+  (void)length;
+  (void)id_list;
+  (void)id_count;
+  return COMM_NOT_AVAILABLE;
+}
+
+int Protocol1PacketHandler::optimizedSyncReadTx(PortHandler *port, uint16_t read_data_length, uint16_t id_count)
+{
+  (void)port;
+  (void)read_data_length;
+  (void)id_count;
+  return COMM_NOT_AVAILABLE;
+}
+
+int Protocol1PacketHandler::optimizedSyncWriteTx(PortHandler *port, uint8_t *data_block, uint16_t data_block_length)
+{
+  (void)port;
+  (void)data_block;
+  (void)data_block_length;
+  return COMM_NOT_AVAILABLE;
+}
+
+int Protocol1PacketHandler::optimizedSyncReadAndWriteTx(PortHandler *port, uint8_t *data_block, uint16_t data_block_length, uint16_t read_data_length, uint16_t id_count, uint32_t return_delay_usec)
+{
+  (void)port;
+  (void)data_block;
+  (void)data_block_length;
+  (void)read_data_length;
+  (void)id_count;
+  (void)return_delay_usec;
+  return COMM_NOT_AVAILABLE;
+}
+
 int Protocol1PacketHandler::fastBulkReadTx(PortHandler *port, uint8_t *param, uint16_t param_length)
 {
     return COMM_NOT_AVAILABLE;

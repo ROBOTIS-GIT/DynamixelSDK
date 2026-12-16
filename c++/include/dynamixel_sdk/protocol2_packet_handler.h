@@ -35,6 +35,7 @@ class WINDECLSPEC Protocol2PacketHandler : public PacketHandler
 {
  private:
   static Protocol2PacketHandler *unique_instance_;
+  static bool debug_mode_;
 
   Protocol2PacketHandler();
 
@@ -48,6 +49,7 @@ class WINDECLSPEC Protocol2PacketHandler : public PacketHandler
   /// @return Protocol2PacketHandler instance
   ////////////////////////////////////////////////////////////////////////////////
   static Protocol2PacketHandler *getInstance() { return unique_instance_; }
+  static void setDebugMode(bool enable) { debug_mode_ = enable; }
 
   virtual ~Protocol2PacketHandler() { }
 
@@ -561,6 +563,11 @@ class WINDECLSPEC Protocol2PacketHandler : public PacketHandler
   int bulkWriteTxOnly (PortHandler *port, uint8_t *param, uint16_t param_length);
 
   int fastSyncReadTx(PortHandler *port, uint16_t start_address, uint16_t data_length, uint8_t *param, uint16_t param_length);
+
+  int optimizedSyncConfigTx(PortHandler *port, uint8_t config_option, uint16_t address, uint16_t length, uint8_t *id_list, uint16_t id_count);
+  int optimizedSyncReadTx(PortHandler *port, uint16_t read_data_length, uint16_t id_count);
+  int optimizedSyncWriteTx(PortHandler *port, uint8_t *data_block, uint16_t data_block_length);
+  int optimizedSyncReadAndWriteTx(PortHandler *port, uint8_t *data_block, uint16_t data_block_length, uint16_t read_data_length, uint16_t id_count, uint32_t return_delay_usec);
   int fastBulkReadTx(PortHandler *port, uint8_t *param, uint16_t param_length);
 };
 

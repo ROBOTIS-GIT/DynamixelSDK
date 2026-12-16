@@ -10,7 +10,7 @@ DIR_OBJS    = ./.objects
 
 INSTALL_ROOT = /usr/local
 
-MAJ_VERSION = 2
+MAJ_VERSION = 3
 MIN_VERSION = 0
 REV_VERSION = 0
 
@@ -37,7 +37,7 @@ CC          = gcc
 CX          = g++
 CONTROL_TABLE_PATH_FLAG = -DCONTROL_TABLE_PATH=\"$(INSTALL_ROOT)/share/dynamixel_sdk/control_table\"
 CCFLAGS     = -O2 -O3 -DLINUX -D_GNU_SOURCE -Wall -c $(INCLUDES) -fPIC -g $(CONTROL_TABLE_PATH_FLAG)
-CXFLAGS     = -O2 -O3 -DLINUX -D_GNU_SOURCE -Wall -c $(INCLUDES) -fPIC -g $(CONTROL_TABLE_PATH_FLAG)
+CXFLAGS     = -std=c++17 -O2 -O3 -DLINUX -D_GNU_SOURCE -Wall -c $(INCLUDES) -fPIC -g $(CONTROL_TABLE_PATH_FLAG)
 INCLUDES    += -I$(DIR_DXL)/include/dynamixel_sdk
 INCLUDES    += -I$(DIR_DXL)/include
 
@@ -55,9 +55,11 @@ SOURCES  = src/dynamixel_sdk/group_bulk_read.cpp \
            src/dynamixel_sdk/group_sync_write.cpp \
            src/dynamixel_sdk/group_fast_bulk_read.cpp \
            src/dynamixel_sdk/group_fast_sync_read.cpp \
+           src/dynamixel_sdk/group_opt_sync_read.cpp \
            src/dynamixel_sdk/group_handler.cpp \
            src/dynamixel_sdk/packet_handler.cpp \
            src/dynamixel_sdk/port_handler.cpp \
+           src/dynamixel_sdk/port_handler_dynamixel_hub.cpp \
            src/dynamixel_sdk/protocol1_packet_handler.cpp \
            src/dynamixel_sdk/protocol2_packet_handler.cpp \
            src/dynamixel_sdk/port_handler_linux.cpp \

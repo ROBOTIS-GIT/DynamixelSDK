@@ -16,7 +16,7 @@
 
 ////////////////////////////////////////////////////////////////////////////////
 /// @file The file that includes whole Dynamixel SDK libraries
-/// @author Zerom, Leon (RyuWoon Jung)
+/// @author Zerom, Leon (RyuWoon Jung) Hyungyu Kim
 ////////////////////////////////////////////////////////////////////////////////
 
 #ifndef DYNAMIXEL_SDK_INCLUDE_DYNAMIXEL_SDK_DYNAMIXELSDK_H_
@@ -29,6 +29,7 @@
 #include "group_sync_write.h"
 #include "group_fast_sync_read.h"
 #include "group_fast_bulk_read.h"
+#include "group_opt_sync_read.h"
 #include "packet_handler.h"
 #include "port_handler.h"
 

@@ -54,6 +54,7 @@ void GroupSyncRead::makeParam()
   int idx = 0;
   for (unsigned int i = 0; i < id_list_.size(); i++)
     param_[idx++] = id_list_[i];
+  is_param_changed_ = false;
 }
 
 bool GroupSyncRead::addParam(uint8_t id)
@@ -68,6 +69,7 @@ bool GroupSyncRead::addParam(uint8_t id)
   data_list_[id] = new uint8_t[data_length_];
   error_list_[id] = new uint8_t[1];
 
+  last_result_ = false;
   is_param_changed_   = true;
   return true;
 }
@@ -86,13 +88,12 @@ void GroupSyncRead::removeParam(uint8_t id)
   data_list_.erase(id);
   error_list_.erase(id);
 
+  last_result_ = false;
   is_param_changed_   = true;
 }
 void GroupSyncRead::clearParam()
 {
-  if (ph_->getProtocolVersion() == 1.0 || id_list_.size() == 0)
-    return;
-
+  last_result_ = false;
   for (unsigned int i = 0; i < id_list_.size(); i++)
   {
     delete[] data_list_[id_list_[i]];

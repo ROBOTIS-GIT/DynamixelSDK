@@ -16,11 +16,15 @@
 
 /* Author: zerom, Ryu Woon Jung (Leon) */
 
+#include <string.h>
+
 #if defined(__linux__)
 #include "port_handler.h"
+#include "port_handler_dynamixel_hub.h"
 #include "port_handler_linux.h"
 #elif defined(__APPLE__)
 #include "port_handler.h"
+#include "port_handler_dynamixel_hub.h"
 #include "port_handler_mac.h"
 #elif defined(_WIN32) || defined(_WIN64)
 #define WINDLLEXPORT
@@ -35,10 +39,21 @@ using namespace dynamixel;
 
 PortHandler *PortHandler::getPortHandler(const char *port_name)
 {
+#if defined(__linux__) || defined(__APPLE__)
+  const auto starts_with = [port_name](const char *prefix) {
+    return strncmp(port_name, prefix, strlen(prefix)) == 0;
+  };
+  if (starts_with(dynamixel_hub::kServicePrefix))
+    return new PortHandlerDynamixelHubService(port_name);
+  if (starts_with(dynamixel_hub::kDefaultPrefix) || starts_with(dynamixel_hub::kTcpPrefix) ||
+      starts_with(dynamixel_hub::kUdpPrefix))
+    return new PortHandlerDynamixelHubBridge(port_name);
+#endif
+
 #if defined(__linux__)
-  return (PortHandler *)(new PortHandlerLinux(port_name));
+  return new PortHandlerLinux(port_name);
 #elif defined(__APPLE__)
-  return (PortHandler *)(new PortHandlerMac(port_name));
+  return new PortHandlerMac(port_name);
 #elif defined(_WIN32) || defined(_WIN64)
   return (PortHandler *)(new PortHandlerWindows(port_name));
 #elif defined(ARDUINO) || defined(__OPENCR__) || defined(__OPENCM904__) || defined(ARDUINO_OpenRB)

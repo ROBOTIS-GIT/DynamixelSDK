@@ -9,6 +9,9 @@ on:
     branches: [ main, humble, jazzy ]
 
 # Defines a set of jobs to be run as part of the workflow
+permissions:
+  contents: read
+
 jobs:
   # The name of the job
   ROS_CI:
@@ -75,6 +78,7 @@ jobs:
       - name: Build and Test
         uses: ros-tooling/action-ros-ci@v0.4
         with:
+          import-token: ${{ github.token }}
           target-ros2-distro: ${{ matrix.ros_distribution }}
           vcs-repo-file-url: ""
           package-name: |

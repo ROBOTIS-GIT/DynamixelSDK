@@ -54,6 +54,9 @@
     <ClCompile Include="..\..\..\src\dynamixel_sdk\group_fast_sync_read.cpp">
       <Filter>Source Files\dynamixel_sdk</Filter>
     </ClCompile>
+    <ClCompile Include="..\..\..\src\dynamixel_sdk\group_opt_sync_read.cpp">
+      <Filter>Source Files\dynamixel_sdk</Filter>
+    </ClCompile>
     <ClCompile Include="..\..\..\src\dynamixel_sdk\group_handler.cpp">
       <Filter>Source Files\dynamixel_sdk</Filter>
     </ClCompile>
@@ -93,6 +96,9 @@
       <Filter>Header Files\dynamixel_sdk</Filter>
     </ClInclude>
     <ClInclude Include="..\..\..\include\dynamixel_sdk\group_fast_sync_read.h">
+      <Filter>Header Files\dynamixel_sdk</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\..\include\dynamixel_sdk\group_opt_sync_read.h">
       <Filter>Header Files\dynamixel_sdk</Filter>
     </ClInclude>
     <ClInclude Include="..\..\..\include\dynamixel_sdk\group_handler.h">
