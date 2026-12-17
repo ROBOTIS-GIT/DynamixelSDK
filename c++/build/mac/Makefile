@@ -6,7 +6,7 @@
 # C++ COMPILER, COMPILER FLAGS, AND TARGET PROGRAM NAME
 #---------------------------------------------------------------------
 DIR_DXL     = ../..
-DIR_OBJS    = ./.objects
+DIR_OBJS    = ./.objects/$(MAJ_VERSION)
 
 INSTALL_ROOT = /usr/local
 
@@ -15,9 +15,9 @@ MIN_VERSION = 0
 REV_VERSION = 0
 
 TARGET      = libdxl_mac_cpp.dylib
-TARGET1     = $(TARGET).$(MAJ_VERSION)
-TARGET2     = $(TARGET).$(MAJ_VERSION).$(MIN_VERSION)
-TARGET3     = $(TARGET).$(MAJ_VERSION).$(MIN_VERSION).$(REV_VERSION)
+TARGET1     = $(basename $(TARGET)).$(MAJ_VERSION).dylib
+TARGET2     = $(basename $(TARGET)).$(MAJ_VERSION).$(MIN_VERSION).dylib
+TARGET3     = $(basename $(TARGET)).$(MAJ_VERSION).$(MIN_VERSION).$(REV_VERSION).dylib
 
 CHK_DIR_EXISTS = test -d
 PRINT       = echo
@@ -25,12 +25,10 @@ STRIP       = strip
 AR          = ar
 ARFLAGS     = cr
 LD          = g++
-LDFLAGS     = -shared -fPIC#-Wl,-soname,dxl
-CP          = cp
+LDFLAGS     = -dynamiclib -fPIC -Wl,-install_name,$(INSTALL_ROOT)/lib/$(TARGET1)
 CP_ALL      = cp -r
 RM          = rm
 RM_ALL      = rm -rf
-SYMLINK     = ln -s
 MKDIR       = mkdir
 CC          = gcc
 CX          = g++
@@ -63,30 +61,16 @@ OBJECTS=$(addsuffix .o,$(addprefix $(DIR_OBJS)/,$(basename $(notdir $(SOURCES)))
 #---------------------------------------------------------------------
 # COMPILING RULES
 #---------------------------------------------------------------------
-$(TARGET): makedirs $(OBJECTS)
-	$(LD) $(LDFLAGS) -o ./$(TARGET) $(OBJECTS) $(LIBRARIES)
+include ../shared_library.mk
 
-makedirs:
-	mkdir -p $(DIR_OBJS)/
-
-clean:
-	rm -f $(OBJECTS) ./$(TARGET)
-
-install: $(TARGET)
-    # copy the binaries into the lib directory
-	@$(CHK_DIR_EXISTS) $(INSTALL_ROOT)/lib || $(MKDIR) $(INSTALL_ROOT)/lib
-	-$(CP) "./$(TARGET)" "$(INSTALL_ROOT)/lib/$(TARGET)"
-	-$(SYMLINK) "$(INSTALL_ROOT)/lib/$(TARGET)" "$(INSTALL_ROOT)/lib/$(TARGET1)"
-	-$(SYMLINK) "$(INSTALL_ROOT)/lib/$(TARGET)" "$(INSTALL_ROOT)/lib/$(TARGET2)"
-	-$(SYMLINK) "$(INSTALL_ROOT)/lib/$(TARGET)" "$(INSTALL_ROOT)/lib/$(TARGET3)"
-
+install: install-library
     # copy the headers into the include directory
 	@$(CHK_DIR_EXISTS) $(INSTALL_ROOT)/include/dynamixel_sdk || $(MKDIR) $(INSTALL_ROOT)/include/dynamixel_sdk
 	$(CP_ALL) $(DIR_DXL)/include/dynamixel_sdk/* $(INSTALL_ROOT)/include/dynamixel_sdk
 
 	$(LD_CONFIG)
 
-uninstall:
+uninstall: check-abi
 	$(RM) $(INSTALL_ROOT)/lib/$(TARGET)
 	$(RM) $(INSTALL_ROOT)/lib/$(TARGET1)
 	$(RM) $(INSTALL_ROOT)/lib/$(TARGET2)
@@ -95,7 +79,7 @@ uninstall:
 	$(RM) $(INSTALL_ROOT)/include/dynamixel_sdk/dynamixel_sdk.h
 	$(RM_ALL) $(INSTALL_ROOT)/include/dynamixel_sdk/*
 
-reinstall: uninstall install
+reinstall: install
 
 
 #---------------------------------------------------------------------

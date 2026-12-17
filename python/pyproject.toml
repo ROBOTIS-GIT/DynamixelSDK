@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dynamixel-sdk"
-version = "5.0.0"
+version = "4.1.0"
 description = "Python bindings for the DYNAMIXEL SDK"
 readme = "README.txt"
 license = { text = "Apache 2.0" }

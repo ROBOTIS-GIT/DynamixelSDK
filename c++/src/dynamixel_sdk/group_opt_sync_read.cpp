@@ -88,6 +88,7 @@ bool GroupOptimizedSyncRead::addParam(uint8_t id, uint8_t *data)
 
   for (int c = 0; c < write_data_length_; c++)
     data_list_[id][c] = data[c];
+  pending_write_ids_.reset(id);
 
   is_param_changed_ = true;
   return true;
@@ -132,6 +133,7 @@ void GroupOptimizedSyncRead::clearParam()
   last_result_      = false;
   read_configured_  = false;
   write_configured_ = false;
+  pending_write_ids_.reset();
 }
 
 int GroupOptimizedSyncRead::rxPacket()
@@ -262,6 +264,7 @@ int GroupOptimizedSyncRead::configureWrite(uint8_t *id_list, uint16_t id_count,
     if (data_list_[id] != nullptr)
       delete[] data_list_[id];
     data_list_[id] = new uint8_t[write_data_length_]();
+    pending_write_ids_.set(id);
   }
   const uint16_t required_param_length = (uint16_t)(id_list_.size() * write_data_length_);
   if (param_ != 0)
@@ -306,7 +309,7 @@ int GroupOptimizedSyncRead::txRxRead()
 
 int GroupOptimizedSyncRead::txWrite()
 {
-  if (!write_configured_)
+  if (!write_configured_ || pending_write_ids_.any())
     return COMM_NOT_AVAILABLE;
 
   if (is_param_changed_ || param_ == 0)
@@ -317,7 +320,7 @@ int GroupOptimizedSyncRead::txWrite()
 
 int GroupOptimizedSyncRead::txReadAfterWrite(uint32_t tRD_usec)
 {
-  if (!read_configured_ || !write_configured_)
+  if (!read_configured_ || !write_configured_ || pending_write_ids_.any())
     return COMM_NOT_AVAILABLE;
 
   if (is_param_changed_ || param_ == 0)

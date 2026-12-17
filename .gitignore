@@ -23,6 +23,7 @@
 
 # Compiled Dynamic libraries
 *.so
+/c++/build/*/*.so.*
 *.dylib
 
 # Fortran module files

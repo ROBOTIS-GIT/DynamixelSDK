@@ -113,7 +113,12 @@ int main() {
   check(std::memcmp(bounded.snapshot.bytes,large,256)==0,"bounded bytes intact");
   const auto retained=bounded.snapshot;
   bounded.observe(large,320,500,COMM_SUCCESS,true);
-  check(!bounded.current_failure && std::memcmp(&retained,&bounded.snapshot,sizeof retained)==0,
+  const auto & current = bounded.snapshot;
+  check(!bounded.current_failure && current.sequence == retained.sequence &&
+        current.result == retained.result && current.received_bytes == retained.received_bytes &&
+        current.parser_wait_target == retained.parser_wait_target &&
+        current.stored_bytes == retained.stored_bytes && current.skip_stuffing == retained.skip_stuffing &&
+        std::memcmp(current.bytes, retained.bytes, sizeof retained.bytes) == 0,
         "successful read retains snapshot without copy");
   dynamixel::RxFailureCapture first,second;
   auto run=[ph](dynamixel::RxFailureCapture & sink){MemoryPort p;sink.port=&p;uint8_t b[1024]={};dynamixel::ScopedRxFailureCapture scope(&sink);ph->rxPacket(&p,b,true);};

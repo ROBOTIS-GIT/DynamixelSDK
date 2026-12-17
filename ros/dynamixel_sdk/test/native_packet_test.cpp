@@ -24,6 +24,7 @@
 #include <iostream>
 #include <memory>
 #include <stdexcept>
+#include <type_traits>
 #include <vector>
 
 void check(bool ok, const char * msg)
@@ -48,6 +49,9 @@ class MemoryPort : public dynamixel::PortHandler
 public:
   std::vector<std::vector<uint8_t>> sent;
   std::vector<uint8_t> rx;
+  int baudrate = 6000000;
+  uint16_t timeout_bytes = 0;
+  double timeout_msec = 0.0;
   uint8_t ack_error = 0;
   bool drop_ack = false;
   std::vector<uint8_t> ack_ids{1};
@@ -58,10 +62,10 @@ public:
   void setPortName(const char *) override {}
   char * getPortName() override {static char name[] = "memory"; return name;}
   bool setBaudRate(int) override {return true;}
-  int getBaudRate() override {return 6000000;}
+  int getBaudRate() override {return baudrate;}
   int getBytesAvailable() override {return rx.size();}
-  void setPacketTimeout(uint16_t) override {}
-  void setPacketTimeout(double) override {}
+  void setPacketTimeout(uint16_t n) override {timeout_bytes = n; timeout_msec = 0.0;}
+  void setPacketTimeout(double ms) override {timeout_bytes = 0; timeout_msec = ms;}
   bool isPacketTimeout() override {return rx.empty();}
   int readPort(uint8_t * p, int n) override
   {
@@ -94,9 +98,124 @@ public:
     return n;
   }
 };
+
+#if defined(__linux__) || defined(__APPLE__)
+using HubService = dynamixel::PortHandlerDynamixelHubService;
+using HubBridge = dynamixel::PortHandlerDynamixelHubBridge;
+static_assert(!std::is_copy_constructible<HubService>::value &&
+  !std::is_copy_assignable<HubService>::value, "HUB service sockets have one owner");
+static_assert(!std::is_copy_constructible<HubBridge>::value &&
+  !std::is_copy_assignable<HubBridge>::value, "HUB bridge sockets have one owner");
+#endif
+
+void testStatusBuffer()
+{
+  MemoryPort port;
+  auto * ph = dynamixel::Protocol2PacketHandler::getInstance();
+  uint8_t ping[10] = {0, 0, 0, 0, 1, 3, 0, INST_PING};
+  check(ph->txRxPacket(&port, ping, nullptr) == COMM_TX_ERROR &&
+    port.sent.empty() && !port.is_using_, "reject a missing status buffer before sending");
+
+  uint8_t params[] = {1, 0};
+  check(ph->action(&port, 1) == COMM_SUCCESS &&
+    ph->syncWriteTxOnly(&port, 65, 1, params, sizeof(params)) == COMM_SUCCESS &&
+    port.sent.size() == 2 && !port.is_using_, "ACTION and broadcast writes need no status buffer");
+}
+
+void testWriteInitialization()
+{
+  MemoryPort port;
+  port.ack_ids = {1, 2};
+  uint8_t ids[] = {1, 2}, data[] = {0x12, 0x34}, zero[] = {0, 0};
+  dynamixel::GroupOptimizedSyncRead group(&port, dynamixel::Protocol2PacketHandler::getInstance());
+  check(group.configureRead(ids, 2, 700, 2) == COMM_SUCCESS, "read slots");
+  check(group.configureWrite(ids, 2, 600, 2) == COMM_SUCCESS, "write slots");
+  const auto sent = port.sent.size();
+  check(group.txWrite() == COMM_NOT_AVAILABLE, "empty write");
+  check(group.addParam(1, data) && group.changeParam(1, data), "update the same ID twice");
+  check(!group.addParam(2, nullptr) && !group.addParam(3, zero), "reject invalid input");
+  check(group.txWrite() == COMM_NOT_AVAILABLE && group.txReadAfterWrite(0) == COMM_NOT_AVAILABLE &&
+    port.sent.size() == sent && !port.is_using_, "missing slot must not transmit");
+  check(group.changeParam(2, zero) && group.txWrite() == COMM_SUCCESS, "explicit zero");
+  check(group.txReadAfterWrite(0) == COMM_SUCCESS, "reuse all initialized slots");
+  const auto & p = port.sent.back();
+  check(p.size() == 17 && p[9] == 0x12 && p[10] == 0x34 && p[11] == 0 && p[12] == 0,
+    "slot order and explicit zero");
+  port.response(true);
+  check(group.rxPacket() == COMM_SUCCESS, "read after initialized write");
+  check(group.configureWrite(ids, 2, 600, 2) == COMM_SUCCESS, "reconfigure slots");
+  check(group.changeParam(2, data) && group.txWrite() == COMM_NOT_AVAILABLE &&
+    group.txReadAfterWrite(0) == COMM_NOT_AVAILABLE && port.sent.size() == sent + 3,
+    "reconfiguration requires a new value for each ID");
+}
+
+void testUnstuffedStatus()
+{
+  MemoryPort port;
+  auto * ph = dynamixel::Protocol2PacketHandler::getInstance();
+  uint8_t id = 1;
+  dynamixel::GroupOptimizedSyncRead optimized(&port, ph);
+  dynamixel::GroupFastSyncRead fast(&port, ph, 700, 4);
+  check(optimized.configureRead(&id, 1, 700, 4) == COMM_SUCCESS && fast.addParam(id),
+    "configure four-byte reads");
+
+  std::vector<uint8_t> status = {0xff, 0xff, 0xfd, 0, BROADCAST_ID, 9, 0, INST_STATUS,
+    0, id, 0xff, 0xff, 0xfd, 0xfd};
+  const auto crc = crc16(status.data(), status.size());
+  status.push_back(DXL_LOBYTE(crc));
+  status.push_back(DXL_HIBYTE(crc));
+  port.rx = status;
+  check(optimized.rxPacket() == COMM_SUCCESS && optimized.getData(id, 700, 4) == 0xfdfdffffu,
+    "optimized status preserves the final FD");
+  port.rx = status;
+  check(fast.rxPacket() == COMM_SUCCESS && fast.getData(id, 700, 4) == 0xfdfdffffu,
+    "fast status preserves the final FD");
+}
+
+void testOptimizedWireLength()
+{
+  MemoryPort port;
+  auto * ph = dynamixel::Protocol2PacketHandler::getInstance();
+  uint8_t marker[] = {0xff, 0xff, 0xfd, 0xfd};
+  check(ph->optimizedSyncWriteTx(&port, marker, 3) == COMM_SUCCESS, "short write");
+  const auto & p = port.sent.back();
+  check(p.size() == 15 && DXL_MAKEWORD(p[5], p[6]) == 8 &&
+    p[9] == 0xff && p[10] == 0xff && p[11] == 0xfd && p[12] == 0xfd &&
+    crc16(p.data(), 13) == DXL_MAKEWORD(p[13], p[14]), "short write stuffing, length and CRC");
+
+  // The marker can also span the address and the first data byte.
+  MemoryPort regular;
+  check(ph->writeTxOnly(&regular, 1, 0xffff, 1, marker + 2) == COMM_SUCCESS &&
+    regular.sent.back().size() == 14 && regular.sent.back()[11] == 0xfd, "short write across fields");
+  check(ph->readTx(&regular, 1, 0xffff, 0xfd) == COMM_SUCCESS &&
+    regular.sent.back().size() == 15 && regular.timeout_bytes == 0xfd + 11, "short read across fields");
+
+  port.baudrate = 57600;
+  uint8_t data[] = {1, 2, 3, 4};
+  check(ph->optimizedSyncReadAndWriteTx(&port, data, 4, 2, 2, 0) == COMM_SUCCESS &&
+    port.sent.back().size() == 17 && port.timeout_bytes == 17 + 20, "round-trip wire time");
+  port.is_using_ = false;
+  check(ph->optimizedSyncReadAndWriteTx(&port, marker, 4, 2, 2, 1000) == COMM_SUCCESS &&
+    port.sent.back().size() == 18 && port.sent.back()[13] == 0xfd &&
+    port.timeout_bytes == 18 + 20 + 6,
+    "stuffed request, response and return delay rounded up to whole bytes");
+  port.is_using_ = false;
+  port.baudrate = 12000000;
+  check(ph->optimizedSyncReadAndWriteTx(&port, data, 4, 2, 2, 100000) == COMM_SUCCESS &&
+    port.timeout_msec > 65.535 && port.timeout_msec < 68.0, "large delay must not wrap");
+  port.is_using_ = false;
+  port.baudrate = 0;
+  check(ph->optimizedSyncReadAndWriteTx(&port, data, 4, 2, 2, 0) == COMM_TX_ERROR &&
+    port.sent.size() == 4, "invalid baud rate must not transmit");
+}
+
 int main()
 {
   try {
+    testStatusBuffer();
+    testWriteInitialization();
+    testUnstuffedStatus();
+    testOptimizedWireLength();
     MemoryPort port;
     auto * ph = dynamixel::Protocol2PacketHandler::getInstance();
     dynamixel::GroupOptimizedSyncRead group(&port, ph);

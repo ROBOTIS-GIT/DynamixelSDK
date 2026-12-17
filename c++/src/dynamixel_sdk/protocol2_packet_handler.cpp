@@ -35,8 +35,13 @@
 #include <stdlib.h>
 #include <atomic>
 #include "opt_sync_limits.h"
+#if defined(ARDUINO) || defined(__OPENCR__) || defined(__OPENCM904__) || defined(ARDUINO_OpenRB)
+#include "../../include/dynamixel_sdk/rx_packet_observer.h"
+#include "../../include/dynamixel_sdk/rx_failure_capture.h"
+#else
 #include "rx_packet_observer.h"
 #include "rx_failure_capture.h"
+#endif
 
 #define TXPACKET_MAX_LEN    (1*1024)
 #define RXPACKET_MAX_LEN    (1*1024)
@@ -68,6 +73,7 @@ using namespace dynamixel;
 
 namespace
 {
+std::atomic<bool> debug_mode{false};
 std::atomic<RxPacketObserver> rx_packet_observer{nullptr};
 thread_local RxFailureCapture * scoped_failure_capture = nullptr;
 // A status buffer for a short acknowledgement cannot hold a delayed read reply.
@@ -101,8 +107,13 @@ int receiveMatchingStatus(Protocol2PacketHandler & handler, PortHandler * port,
   return COMM_RX_TIMEOUT;
 }
 
+#if defined(__cpp_lib_atomic_is_always_lock_free)
 static_assert(std::atomic<RxPacketObserver>::is_always_lock_free,
               "The receive observer requires a lock-free callback pointer");
+#else
+static_assert(ATOMIC_POINTER_LOCK_FREE == 2 && sizeof(RxPacketObserver) == sizeof(void *),
+              "The receive observer requires a lock-free callback pointer");
+#endif
 }
 
 void dynamixel::setRxPacketObserver(RxPacketObserver observer) noexcept
@@ -115,7 +126,11 @@ dynamixel::ScopedRxFailureCapture::ScopedRxFailureCapture(RxFailureCapture * sin
 dynamixel::ScopedRxFailureCapture::~ScopedRxFailureCapture() { scoped_failure_capture = previous_; }
 
 Protocol2PacketHandler *Protocol2PacketHandler::unique_instance_ = new Protocol2PacketHandler();
-bool Protocol2PacketHandler::debug_mode_ = false;
+
+void Protocol2PacketHandler::setDebugMode(bool enable)
+{
+  debug_mode.store(enable, std::memory_order_relaxed);
+}
 
 Protocol2PacketHandler::Protocol2PacketHandler() { }
 
@@ -252,7 +267,7 @@ void Protocol2PacketHandler::addStuffing(uint8_t *packet)
   int packet_length_in = DXL_MAKEWORD(packet[PKT_LENGTH_L], packet[PKT_LENGTH_H]);
   int packet_length_out = packet_length_in;
   
-  if (packet_length_in < 8) // INSTRUCTION, ADDR_L, ADDR_H, CRC16_L, CRC16_H + FF FF FD
+  if (packet_length_in < 6)  // Instruction, three parameters and CRC.
     return;
 
   uint8_t *packet_ptr;
@@ -357,7 +372,7 @@ int Protocol2PacketHandler::txPacket(PortHandler *port, uint8_t *txpacket)
     return COMM_TX_FAIL;
   }
 
-  if (debug_mode_)
+  if (debug_mode.load(std::memory_order_relaxed))
   {
     printf("  [TX %d bytes]:", total_packet_length);
     for (uint16_t i = 0; i < total_packet_length; i++)
@@ -497,7 +512,8 @@ int Protocol2PacketHandler::rxPacket(PortHandler *port, uint8_t *rxpacket, bool 
   if ((result == COMM_SUCCESS) && (false == skip_stuffing))
     removeStuffing(rxpacket);
 
-  if (debug_mode_ && result == COMM_SUCCESS)
+  const bool debug = debug_mode.load(std::memory_order_relaxed);
+  if (debug && result == COMM_SUCCESS)
   {
     uint16_t rx_total = DXL_MAKEWORD(rxpacket[PKT_LENGTH_L], rxpacket[PKT_LENGTH_H]) + PKT_LENGTH_H + 1;
     printf("  [RX %d bytes]:", rx_total);
@@ -505,7 +521,7 @@ int Protocol2PacketHandler::rxPacket(PortHandler *port, uint8_t *rxpacket, bool 
       printf(" %02X", rxpacket[i]);
     printf("\n");
   }
-  else if (debug_mode_ && rx_length > 0)
+  else if (debug && rx_length > 0)
   {
     FILE *out = stdout;
     fprintf(out, "  [RX RAW result=%d rx=%d wait=%d bytes]:", result, rx_length, wait_length);
@@ -523,6 +539,12 @@ int Protocol2PacketHandler::txRxPacket(PortHandler *port, uint8_t *txpacket, uin
 {
   int result = COMM_TX_FAIL;
 
+  const uint8_t id = txpacket[PKT_ID];
+  const uint8_t instruction = txpacket[PKT_INSTRUCTION];
+  const bool expects_status = id != BROADCAST_ID && instruction != INST_ACTION;
+  if (expects_status && rxpacket == nullptr)
+    return COMM_TX_ERROR;
+
   const int expected_parameters = expectedStatusParameters(txpacket);
   if (expected_parameters > RXPACKET_MAX_LEN - 11) {return COMM_TX_ERROR;}
 
@@ -532,23 +554,23 @@ int Protocol2PacketHandler::txRxPacket(PortHandler *port, uint8_t *txpacket, uin
     return result;
 
   // (Instruction == BulkRead or SyncRead) == this function is not available.
-  if (txpacket[PKT_INSTRUCTION] == INST_BULK_READ || txpacket[PKT_INSTRUCTION] == INST_SYNC_READ)
+  if (instruction == INST_BULK_READ || instruction == INST_SYNC_READ)
     result = COMM_NOT_AVAILABLE;
 
   // (ID == Broadcast ID) == no need to wait for status packet or not available.
   // (Instruction == action) == no need to wait for status packet
-  if (txpacket[PKT_ID] == BROADCAST_ID || txpacket[PKT_INSTRUCTION] == INST_ACTION)
+  if (!expects_status)
   {
     port->is_using_ = false;
     return result;
   }
 
   // set packet timeout
-  if (txpacket[PKT_INSTRUCTION] == INST_READ)
+  if (instruction == INST_READ)
   {
-    port->setPacketTimeout((uint16_t)(DXL_MAKEWORD(txpacket[PKT_PARAMETER0+2], txpacket[PKT_PARAMETER0+3]) + 11));
+    port->setPacketTimeout((uint16_t)(expected_parameters + 11));
   }
-  else if (txpacket[PKT_INSTRUCTION] == INST_CLEAR)
+  else if (instruction == INST_CLEAR)
   {
     port->setPacketTimeout((double)10000);
   }
@@ -559,7 +581,7 @@ int Protocol2PacketHandler::txRxPacket(PortHandler *port, uint8_t *txpacket, uin
   }
 
   uint8_t frame[RXPACKET_MAX_LEN];
-  result = receiveMatchingStatus(*this, port, txpacket[PKT_ID], expected_parameters, frame);
+  result = receiveMatchingStatus(*this, port, id, expected_parameters, frame);
   if (result == COMM_SUCCESS) {
     const size_t size = DXL_MAKEWORD(frame[PKT_LENGTH_L], frame[PKT_LENGTH_H]) + 7;
     memcpy(rxpacket, frame, size);
@@ -781,7 +803,7 @@ int Protocol2PacketHandler::readTx(PortHandler *port, uint8_t id, uint16_t addre
 {
   int result                 = COMM_TX_FAIL;
 
-  uint8_t txpacket[14]        = {0};
+  uint8_t txpacket[15]        = {0};  // Four parameters may need one stuffing byte.
 
   if (id >= BROADCAST_ID)
     return COMM_NOT_AVAILABLE;
@@ -838,7 +860,7 @@ int Protocol2PacketHandler::readTxRx(PortHandler *port, uint8_t id, uint16_t add
 {
   int result                  = COMM_TX_FAIL;
 
-  uint8_t txpacket[14]        = {0};
+  uint8_t txpacket[15]        = {0};  // Four parameters may need one stuffing byte.
   uint8_t *rxpacket           = (uint8_t *)malloc(RXPACKET_MAX_LEN);
   //(length + 11 + (length/3));  // (length/3): consider stuffing
 
@@ -948,7 +970,7 @@ int Protocol2PacketHandler::writeTxOnly(PortHandler *port, uint8_t id, uint16_t 
 {
   int result                  = COMM_TX_FAIL;
 
-  uint8_t *txpacket           = (uint8_t *)malloc(length + 12 + (length / 3));
+  uint8_t *txpacket           = (uint8_t *)malloc(length + 12 + (length + 2) / 3);
   
   if (txpacket == NULL)
     return result;
@@ -976,7 +998,7 @@ int Protocol2PacketHandler::writeTxRx(PortHandler *port, uint8_t id, uint16_t ad
 {
   int result                  = COMM_TX_FAIL;
 
-  uint8_t *txpacket           = (uint8_t *)malloc(length + 12 + (length / 3));
+  uint8_t *txpacket           = (uint8_t *)malloc(length + 12 + (length + 2) / 3);
   uint8_t rxpacket[11]        = {0};
 
   if (txpacket == NULL)
@@ -1037,7 +1059,7 @@ int Protocol2PacketHandler::regWriteTxOnly(PortHandler *port, uint8_t id, uint16
 {
   int result                  = COMM_TX_FAIL;
 
-  uint8_t *txpacket           = (uint8_t *)malloc(length + 12 + (length / 3));
+  uint8_t *txpacket           = (uint8_t *)malloc(length + 12 + (length + 2) / 3);
 
   if (txpacket == NULL)
     return result;
@@ -1065,7 +1087,7 @@ int Protocol2PacketHandler::regWriteTxRx(PortHandler *port, uint8_t id, uint16_t
 {
   int result                  = COMM_TX_FAIL;
 
-  uint8_t *txpacket           = (uint8_t *)malloc(length + 12 + (length / 3));
+  uint8_t *txpacket           = (uint8_t *)malloc(length + 12 + (length + 2) / 3);
   uint8_t rxpacket[11]        = {0};
 
   if (txpacket == NULL)
@@ -1093,7 +1115,7 @@ int Protocol2PacketHandler::syncReadTx(PortHandler *port, uint16_t start_address
 {
   int result                  = COMM_TX_FAIL;
 
-  uint8_t *txpacket           = (uint8_t *)malloc(param_length + 14 + (param_length / 3));
+  uint8_t *txpacket           = (uint8_t *)malloc(param_length + 14 + (param_length + 4) / 3);
   // 14: HEADER0 HEADER1 HEADER2 RESERVED ID LEN_L LEN_H INST START_ADDR_L START_ADDR_H DATA_LEN_L DATA_LEN_H CRC16_L CRC16_H
 
   if (txpacket == NULL)
@@ -1124,7 +1146,7 @@ int Protocol2PacketHandler::syncWriteTxOnly(PortHandler *port, uint16_t start_ad
 {
   int result                  = COMM_TX_FAIL;
 
-  uint8_t *txpacket           = (uint8_t *)malloc(param_length + 14 + (param_length / 3));
+  uint8_t *txpacket           = (uint8_t *)malloc(param_length + 14 + (param_length + 4) / 3);
   // 14: HEADER0 HEADER1 HEADER2 RESERVED ID LEN_L LEN_H INST START_ADDR_L START_ADDR_H DATA_LEN_L DATA_LEN_H CRC16_L CRC16_H
 
   if (txpacket == NULL)
@@ -1213,7 +1235,7 @@ int Protocol2PacketHandler::fastSyncReadTx(PortHandler *port, uint16_t start_add
 {
     int result = COMM_TX_FAIL;
 
-    uint8_t *txpacket = (uint8_t *)malloc(param_length + 14 + (param_length / 3));
+    uint8_t *txpacket = (uint8_t *)malloc(param_length + 14 + (param_length + 4) / 3);
     // 14: HEADER0 HEADER1 HEADER2 RESERVED ID LEN_L LEN_H INST START_ADDR_L START_ADDR_H DATA_LEN_L DATA_LEN_H CRC16_L CRC16_H
 
     if (NULL == txpacket)
@@ -1334,6 +1356,10 @@ int Protocol2PacketHandler::optimizedSyncReadAndWriteTx(PortHandler *port, uint8
   if (!optimized_sync::replyFits(id_count, read_data_length))
     return COMM_TX_ERROR;
 
+  const int baudrate = port->getBaudRate();
+  if (baudrate <= 0)
+    return COMM_TX_ERROR;
+
   const uint32_t param_length = 3u + data_block_length;
   int result = COMM_TX_FAIL;
   if (!optimized_sync::requestFits(param_length))
@@ -1357,14 +1383,17 @@ int Protocol2PacketHandler::optimizedSyncReadAndWriteTx(PortHandler *port, uint8
 
   if (COMM_SUCCESS == result)
   {
-    static constexpr double OPTIMIZED_SYNC_TIMEOUT_MARGIN_MS = 1.0;
-    const double tx_time_per_byte = (1000.0 / (double)port->getBaudRate()) * 10.0;
-    const double rx_bytes = 8.0 + (((double)read_data_length + 4.0) * (double)id_count);
-
-    double wait_msec = rx_bytes * tx_time_per_byte;
-    wait_msec += (double)return_delay_word / 1000.0;
-    wait_msec += OPTIMIZED_SYNC_TIMEOUT_MARGIN_MS;
-    port->setPacketTimeout(wait_msec);
+    const uint32_t tx_bytes = DXL_MAKEWORD(txpacket[PKT_LENGTH_L], txpacket[PKT_LENGTH_H]) + 7u;
+    const uint32_t rx_bytes = 8u + (read_data_length + 4u) * id_count;
+    // Round the return delay up to whole 8N1 byte times so the port adds its own latency.
+    constexpr uint32_t scale = 10u * 1000000u;
+    const uint32_t delay_bytes = (static_cast<uint64_t>(return_delay_word) * baudrate + scale - 1) / scale;
+    const uint32_t timeout_bytes = tx_bytes + rx_bytes + delay_bytes;
+    if (timeout_bytes <= UINT16_MAX)
+      port->setPacketTimeout(static_cast<uint16_t>(timeout_bytes));
+    else
+      // The byte-count overload is limited to 16 bits at high custom baud rates.
+      port->setPacketTimeout(timeout_bytes * 10000.0 / baudrate + 1.0);
   }
 
   return result;

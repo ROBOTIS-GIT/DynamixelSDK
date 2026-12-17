@@ -150,12 +150,12 @@ PortHandlerDynamixelHubService::PortHandlerDynamixelHubService(const char *port_
       recv_pos_(0)
 {
   is_using_ = false;
-  setPortName(port_name);
+  PortHandlerDynamixelHubService::setPortName(port_name);
 }
 
 PortHandlerDynamixelHubService::~PortHandlerDynamixelHubService()
 {
-  closePort();
+  PortHandlerDynamixelHubService::closePort();
 }
 
 bool PortHandlerDynamixelHubService::parsePortName(const char *port_name)
@@ -317,12 +317,12 @@ PortHandlerDynamixelHubBridge::PortHandlerDynamixelHubBridge(const char *port_na
       recv_pos_(0)
 {
   is_using_ = false;
-  setPortName(port_name);
+  PortHandlerDynamixelHubBridge::setPortName(port_name);
 }
 
 PortHandlerDynamixelHubBridge::~PortHandlerDynamixelHubBridge()
 {
-  closePort();
+  PortHandlerDynamixelHubBridge::closePort();
 }
 
 bool PortHandlerDynamixelHubBridge::parsePortName(const char *port_name)

@@ -22,6 +22,7 @@
 #ifndef DYNAMIXEL_SDK_INCLUDE_DYNAMIXEL_SDK_GROUPOPTIMIZEDSYNCREAD_H
 #define DYNAMIXEL_SDK_INCLUDE_DYNAMIXEL_SDK_GROUPOPTIMIZEDSYNCREAD_H
 
+#include <bitset>
 #include <map>
 #include <vector>
 #include "group_handler.h"
@@ -45,6 +46,7 @@ private:
 
   uint16_t write_data_length_;
   bool     write_configured_;
+  std::bitset<MAX_ID + 1> pending_write_ids_;
   uint16_t param_capacity_;
 
   enum { OPTIMIZED_RXPACKET_MAX_LEN = 1024 };
@@ -94,6 +96,8 @@ public:
 
   ////////////////////////////////////////////////////////////////////////////////
   /// @brief Set the write address and length after configureRead().
+  ///        Set a value for each ID before the first write after configuration.
+  ///        Subsequent writes reuse each ID's last value until it is changed.
   ///        Does not change which motors are registered.
   ////////////////////////////////////////////////////////////////////////////////
   int   configureWrite(uint8_t *id_list, uint16_t id_count,

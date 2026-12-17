@@ -39,6 +39,8 @@ class WINDECLSPEC PortHandlerDynamixelHubService : public PortHandler
  public:
   explicit PortHandlerDynamixelHubService(const char *port_name);
   virtual ~PortHandlerDynamixelHubService();
+  PortHandlerDynamixelHubService(const PortHandlerDynamixelHubService &) = delete;
+  PortHandlerDynamixelHubService &operator=(const PortHandlerDynamixelHubService &) = delete;
 
   bool openPort() override;
   void closePort() override;
@@ -78,6 +80,8 @@ class WINDECLSPEC PortHandlerDynamixelHubBridge : public PortHandler
  public:
   explicit PortHandlerDynamixelHubBridge(const char *port_name);
   virtual ~PortHandlerDynamixelHubBridge();
+  PortHandlerDynamixelHubBridge(const PortHandlerDynamixelHubBridge &) = delete;
+  PortHandlerDynamixelHubBridge &operator=(const PortHandlerDynamixelHubBridge &) = delete;
 
   bool openPort() override;
   void closePort() override;
