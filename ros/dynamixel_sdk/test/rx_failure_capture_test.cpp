@@ -53,7 +53,7 @@ public:
   char * getPortName() override {static char name[] = "memory"; return name;}
   bool setBaudRate(int) override {return true;}
   int getBaudRate() override {return 6000000;}
-  int getBytesAvailable() override {return rx.size();}
+  int getBytesAvailable() override {return static_cast<int>(rx.size());}
   void setPacketTimeout(uint16_t) override {}
   void setPacketTimeout(double) override {}
   bool isPacketTimeout() override {return rx.empty();}

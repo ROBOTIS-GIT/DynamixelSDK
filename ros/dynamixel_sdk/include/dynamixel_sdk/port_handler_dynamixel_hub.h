@@ -64,13 +64,13 @@ class WINDECLSPEC PortHandlerDynamixelHubService : public PortHandler
 
   int socket_fd_;
   int baudrate_;
-  char port_name_[200];
+  char port_name_[200]{};
   std::string target_ip_;
   uint16_t target_port_;
   double packet_start_ms_;
   double packet_timeout_ms_;
   double tx_time_per_byte_ms_;
-  uint8_t recv_buf_[4096];
+  uint8_t recv_buf_[4096]{};
   int recv_len_;
   int recv_pos_;
 };
@@ -109,14 +109,14 @@ class WINDECLSPEC PortHandlerDynamixelHubBridge : public PortHandler
   bool isPacketTimeout() override;
 
  private:
-  enum Transport {
+  enum Transport : uint8_t {
     TRANSPORT_TCP = 0,
     TRANSPORT_UDP = 1
   };
 
   bool parsePortName(const char *port_name);
   bool readChannelSetting(PortHandlerDynamixelHubService &service, uint8_t service_id,
-                          uint8_t *channel, uint8_t *baud_index) const;
+                          uint8_t *baud_index);
   bool fillUdpRecvBuffer();
   double getCurrentTimeMs() const;
 
@@ -126,7 +126,7 @@ class WINDECLSPEC PortHandlerDynamixelHubBridge : public PortHandler
   int64_t datagram_stamp_ns_ = 0;
   int64_t last_read_stamp_ns_ = 0;
   int baudrate_;
-  char port_name_[200];
+  char port_name_[200]{};
   std::string target_ip_;
   uint16_t target_port_;
   uint8_t channel_;
@@ -134,7 +134,7 @@ class WINDECLSPEC PortHandlerDynamixelHubBridge : public PortHandler
   double packet_start_ms_;
   double packet_timeout_ms_;
   double tx_time_per_byte_ms_;
-  uint8_t recv_buf_[4096];
+  uint8_t recv_buf_[4096]{};
   int recv_len_;
   int recv_pos_;
 };

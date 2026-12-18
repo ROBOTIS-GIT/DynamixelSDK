@@ -24,6 +24,7 @@
 
 #include <bitset>
 #include <map>
+#include <memory>
 #include <vector>
 #include "group_handler.h"
 
@@ -47,19 +48,18 @@ private:
   uint16_t write_data_length_;
   bool     write_configured_;
   std::bitset<MAX_ID + 1> pending_write_ids_;
-  uint16_t param_capacity_;
+  std::unique_ptr<uint8_t[]> write_data_;
 
-  enum { OPTIMIZED_RXPACKET_MAX_LEN = 1024 };
-  uint8_t rxpacket_[OPTIMIZED_RXPACKET_MAX_LEN];
+  static constexpr uint16_t OPTIMIZED_RXPACKET_MAX_LEN = 1024;
+  uint8_t rxpacket_[OPTIMIZED_RXPACKET_MAX_LEN]{};
 
-  void makeParam();
   int  rxPacket(uint16_t data_length, bool store_data);
 
 public:
   GroupOptimizedSyncRead(PortHandler *port, PacketHandler *ph);
   GroupOptimizedSyncRead(const GroupOptimizedSyncRead &) = delete;
   GroupOptimizedSyncRead &operator=(const GroupOptimizedSyncRead &) = delete;
-  ~GroupOptimizedSyncRead() { clearParam(); }
+  ~GroupOptimizedSyncRead() = default;
 
   ////////////////////////////////////////////////////////////////////////////////
   /// @brief Set write payload for the given motor ID.

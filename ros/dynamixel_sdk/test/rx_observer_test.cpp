@@ -53,7 +53,7 @@ public:
   char * getPortName() override {static char name[] = "memory"; return name;}
   bool setBaudRate(int) override {return true;}
   int getBaudRate() override {return 6000000;}
-  int getBytesAvailable() override {return rx.size();}
+  int getBytesAvailable() override {return static_cast<int>(rx.size());}
   void setPacketTimeout(uint16_t) override {}
   void setPacketTimeout(double) override {}
   bool isPacketTimeout() override {return rx.empty();}
@@ -83,13 +83,25 @@ public:
   }
 };
 
-struct Evidence {unsigned calls=0; uint16_t bytes=0, expected=0; int result=123; bool skip=false; uint8_t id=255;};
-Evidence evidence;
-void observe(dynamixel::PortHandler *,const uint8_t *p,uint16_t n,uint16_t expected,int result,bool skip) noexcept
+struct Evidence
 {
-  ++evidence.calls;evidence.bytes=n;evidence.expected=expected;evidence.result=result;evidence.skip=skip;
-  evidence.id=(result==COMM_SUCCESS && n>4)?p[4]:255;
+  unsigned calls;
+  uint16_t bytes;
+  uint16_t expected;
+  int result;
+  bool skip;
+  uint8_t id;
+};
+
+Evidence evidence{0, 0, 0, 123, false, 255};
+
+void observe(dynamixel::PortHandler *, const uint8_t *packet, uint16_t received,
+             uint16_t expected, int result, bool skip) noexcept
+{
+  const uint8_t id = result == COMM_SUCCESS && received > 4 ? packet[4] : 255;
+  evidence = {evidence.calls + 1, received, expected, result, skip, id};
 }
+
 int main()
 {
   try {

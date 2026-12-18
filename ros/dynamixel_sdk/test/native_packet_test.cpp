@@ -63,7 +63,7 @@ public:
   char * getPortName() override {static char name[] = "memory"; return name;}
   bool setBaudRate(int) override {return true;}
   int getBaudRate() override {return baudrate;}
-  int getBytesAvailable() override {return rx.size();}
+  int getBytesAvailable() override {return static_cast<int>(rx.size());}
   void setPacketTimeout(uint16_t n) override {timeout_bytes = n; timeout_msec = 0.0;}
   void setPacketTimeout(double ms) override {timeout_bytes = 0; timeout_msec = ms;}
   bool isPacketTimeout() override {return rx.empty();}
@@ -147,6 +147,10 @@ void testWriteInitialization()
   check(group.changeParam(2, data) && group.txWrite() == COMM_NOT_AVAILABLE &&
     group.txReadAfterWrite(0) == COMM_NOT_AVAILABLE && port.sent.size() == sent + 3,
     "reconfiguration requires a new value for each ID");
+  check(group.addParam(1, zero) && group.txWrite() == COMM_SUCCESS, "fill slots in reverse order");
+  const auto & updated = port.sent.back();
+  check(updated.size() == 15 && updated[9] == 0 && updated[10] == 0 &&
+    updated[11] == 0x12 && updated[12] == 0x34, "update order does not change slot order");
 }
 
 void testUnstuffedStatus()

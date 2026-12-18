@@ -16,6 +16,7 @@
 
 /* Author: zerom, Ryu Woon Jung (Leon) */
 
+#include <memory>
 #include <string.h>
 
 #if defined(__linux__)
@@ -37,26 +38,32 @@
 
 using namespace dynamixel;
 
-PortHandler *PortHandler::getPortHandler(const char *port_name)
+static std::unique_ptr<PortHandler> makePortHandler(const char *port_name)
 {
+  using Port = std::unique_ptr<PortHandler>;
 #if defined(__linux__) || defined(__APPLE__)
   const auto starts_with = [port_name](const char *prefix) {
     return strncmp(port_name, prefix, strlen(prefix)) == 0;
   };
   if (starts_with(dynamixel_hub::kServicePrefix))
-    return new PortHandlerDynamixelHubService(port_name);
+    return Port(new PortHandlerDynamixelHubService(port_name));
   if (starts_with(dynamixel_hub::kDefaultPrefix) || starts_with(dynamixel_hub::kTcpPrefix) ||
       starts_with(dynamixel_hub::kUdpPrefix))
-    return new PortHandlerDynamixelHubBridge(port_name);
+    return Port(new PortHandlerDynamixelHubBridge(port_name));
 #endif
 
 #if defined(__linux__)
-  return new PortHandlerLinux(port_name);
+  return Port(new PortHandlerLinux(port_name));
 #elif defined(__APPLE__)
-  return new PortHandlerMac(port_name);
+  return Port(new PortHandlerMac(port_name));
 #elif defined(_WIN32) || defined(_WIN64)
-  return (PortHandler *)(new PortHandlerWindows(port_name));
+  return Port(new PortHandlerWindows(port_name));
 #elif defined(ARDUINO) || defined(__OPENCR__) || defined(__OPENCM904__) || defined(ARDUINO_OpenRB)
-  return (PortHandler *)(new PortHandlerArduino(port_name));
+  return Port(new PortHandlerArduino(port_name));
 #endif
+}
+
+PortHandler *PortHandler::getPortHandler(const char *port_name)
+{
+  return makePortHandler(port_name).release();
 }

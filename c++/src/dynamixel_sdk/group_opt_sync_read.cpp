@@ -43,39 +43,8 @@ GroupOptimizedSyncRead::GroupOptimizedSyncRead(PortHandler *port, PacketHandler 
     read_configured_(false),
     errors_valid_(false),
     write_data_length_(0),
-    write_configured_(false),
-    param_capacity_(0)
+    write_configured_(false)
 {
-}
-
-void GroupOptimizedSyncRead::makeParam()
-{
-  if (id_list_.empty() || write_data_length_ == 0)
-    return;
-
-  const uint16_t required_length = (uint16_t)(id_list_.size() * write_data_length_);
-  if (required_length == 0)
-    return;
-
-  if (param_ == 0 || param_capacity_ < required_length)
-  {
-    if (param_ != 0)
-      delete[] param_;
-    param_ = new uint8_t[required_length];
-    param_capacity_ = required_length;
-  }
-
-  int idx = 0;
-  for (size_t i = 0; i < id_list_.size(); i++)
-  {
-    uint8_t id = id_list_[i];
-    if (data_list_[id] == 0)
-      return;
-    for (int c = 0; c < write_data_length_; c++)
-      param_[idx++] = data_list_[id][c];
-  }
-
-  is_param_changed_ = false;
 }
 
 bool GroupOptimizedSyncRead::addParam(uint8_t id, uint8_t *data)
@@ -83,14 +52,13 @@ bool GroupOptimizedSyncRead::addParam(uint8_t id, uint8_t *data)
   if (!write_configured_ || data == nullptr)
     return false;
 
-  if (std::find(id_list_.begin(), id_list_.end(), id) == id_list_.end())
+  const auto slot = std::find(id_list_.begin(), id_list_.end(), id);
+  if (slot == id_list_.end())
     return false;
 
-  for (int c = 0; c < write_data_length_; c++)
-    data_list_[id][c] = data[c];
+  const size_t offset = static_cast<size_t>(slot - id_list_.begin()) * write_data_length_;
+  std::copy_n(data, write_data_length_, write_data_.get() + offset);
   pending_write_ids_.reset(id);
-
-  is_param_changed_ = true;
   return true;
 }
 
@@ -114,20 +82,10 @@ void GroupOptimizedSyncRead::removeParam(uint8_t id)
 
 void GroupOptimizedSyncRead::clearParam()
 {
-  for (auto &kv : data_list_)
-    delete[] kv.second;
-
   id_list_.clear();
-  data_list_.clear();
   read_data_.clear();
   error_.clear();
-
-  if (param_ != 0)
-  {
-    delete[] param_;
-    param_ = 0;
-  }
-  param_capacity_ = 0;
+  write_data_.reset();
 
   errors_valid_     = false;
   last_result_      = false;
@@ -212,7 +170,6 @@ int GroupOptimizedSyncRead::configureRead(uint8_t *id_list, uint16_t id_count,
   {
     uint8_t id = id_list[i];
     id_list_.push_back(id);
-    data_list_[id]  = nullptr;
     read_data_[id]  = std::vector<uint8_t>(read_data_length_, 0);
     error_[id]      = 0;
   }
@@ -258,27 +215,9 @@ int GroupOptimizedSyncRead::configureWrite(uint8_t *id_list, uint16_t id_count,
   last_result_ = false;
   write_data_length_ = data_length;
 
-  for (size_t i = 0; i < id_list_.size(); i++)
-  {
-    uint8_t id = id_list_[i];
-    if (data_list_[id] != nullptr)
-      delete[] data_list_[id];
-    data_list_[id] = new uint8_t[write_data_length_]();
+  write_data_ = std::unique_ptr<uint8_t[]>(new uint8_t[payload_length]());
+  for (uint8_t id : id_list_)
     pending_write_ids_.set(id);
-  }
-  const uint16_t required_param_length = (uint16_t)(id_list_.size() * write_data_length_);
-  if (param_ != 0)
-  {
-    delete[] param_;
-    param_ = 0;
-    param_capacity_ = 0;
-  }
-  if (required_param_length > 0)
-  {
-    param_ = new uint8_t[required_param_length]();
-    param_capacity_ = required_param_length;
-  }
-  is_param_changed_ = true;
 
   int result = ph_->optimizedSyncConfigTx(port_, OPTIMIZED_SYNC_CONFIG_WRITE, start_address,
                                         write_data_length_, id_list, id_count);
@@ -312,10 +251,8 @@ int GroupOptimizedSyncRead::txWrite()
   if (!write_configured_ || pending_write_ids_.any())
     return COMM_NOT_AVAILABLE;
 
-  if (is_param_changed_ || param_ == 0)
-    makeParam();
-
-  return ph_->optimizedSyncWriteTx(port_, param_, (uint16_t)(id_list_.size() * write_data_length_));
+  const auto length = static_cast<uint16_t>(id_list_.size() * write_data_length_);
+  return ph_->optimizedSyncWriteTx(port_, write_data_.get(), length);
 }
 
 int GroupOptimizedSyncRead::txReadAfterWrite(uint32_t tRD_usec)
@@ -323,31 +260,19 @@ int GroupOptimizedSyncRead::txReadAfterWrite(uint32_t tRD_usec)
   if (!read_configured_ || !write_configured_ || pending_write_ids_.any())
     return COMM_NOT_AVAILABLE;
 
-  if (is_param_changed_ || param_ == 0)
-    makeParam();
-
   last_result_ = false;
   errors_valid_ = false;
-  int result = ph_->optimizedSyncReadAndWriteTx(port_, param_, (uint16_t)(id_list_.size() * write_data_length_),
-                                              read_data_length_, (uint16_t)id_list_.size(), tRD_usec);
-  return result;
+  const auto count = static_cast<uint16_t>(id_list_.size());
+  const auto length = static_cast<uint16_t>(count * write_data_length_);
+  return ph_->optimizedSyncReadAndWriteTx(port_, write_data_.get(), length,
+                                          read_data_length_, count, tRD_usec);
 }
 
 bool GroupOptimizedSyncRead::isAvailable(uint8_t id, uint16_t address, uint16_t data_length)
 {
-  if (!last_result_)
-    return false;
-
-  if (read_data_.find(id) == read_data_.end())
-    return false;
-
-  if (address < read_start_address_)
-    return false;
-
-  if (address + data_length > read_start_address_ + read_data_length_)
-    return false;
-
-  return true;
+  return last_result_ && read_data_.count(id) != 0 && address >= read_start_address_ &&
+         static_cast<uint32_t>(address) + data_length <=
+         static_cast<uint32_t>(read_start_address_) + read_data_length_;
 }
 
 uint32_t GroupOptimizedSyncRead::getData(uint8_t id, uint16_t address, uint16_t data_length)

@@ -82,8 +82,7 @@ static int createConnectedSocket(int type, const std::string &ip, uint16_t port)
   }
 #endif
 
-  struct sockaddr_in addr;
-  memset(&addr, 0, sizeof(addr));
+  struct sockaddr_in addr{};
   addr.sin_family = AF_INET;
   addr.sin_port = htons(port);
   if (inet_pton(AF_INET, ip.c_str(), &addr.sin_addr) != 1) {
@@ -125,7 +124,7 @@ static ssize_t sendNoSigpipe(int fd, const uint8_t *packet, size_t length)
 
 static void closeTcpAbortive(int fd)
 {
-  struct linger linger_opt;
+  struct linger linger_opt{};
   linger_opt.l_onoff = 1;
   linger_opt.l_linger = 0;
   (void)setsockopt(fd, SOL_SOCKET, SO_LINGER, &linger_opt, sizeof(linger_opt));
@@ -437,8 +436,8 @@ bool PortHandlerDynamixelHubBridge::setLocalBaudRate(int baudrate)
   return true;
 }
 
-bool PortHandlerDynamixelHubBridge::readChannelSetting(PortHandlerDynamixelHubService &service, uint8_t service_id,
-                                               uint8_t *channel, uint8_t *baud_index) const
+bool PortHandlerDynamixelHubBridge::readChannelSetting(
+  PortHandlerDynamixelHubService &service, uint8_t service_id, uint8_t *baud_index)
 {
   uint8_t config[26];
   uint8_t error = 0;
@@ -454,7 +453,7 @@ bool PortHandlerDynamixelHubBridge::readChannelSetting(PortHandlerDynamixelHubSe
     match = i + 1;
   }
   if (match == 0 || config[20 + match - 1] >= baud_count) return false;
-  *channel = match;
+  channel_ = match;
   *baud_index = config[20 + match - 1];
   return true;
 }
@@ -465,7 +464,7 @@ bool PortHandlerDynamixelHubBridge::readRemoteBaudRate(uint8_t service_id, int *
   const std::string name = dynamixel_hub::kServicePrefix + target_ip_ + ":" + std::to_string(DYNAMIXEL_HUB_SERVICE_PORT);
   PortHandlerDynamixelHubService service(name.c_str());
   uint8_t index;
-  if (!service.openPort() || !readChannelSetting(service, service_id, &channel_, &index))
+  if (!service.openPort() || !readChannelSetting(service, service_id, &index))
     return false;
   *baudrate = channel_baudrates[index];
   return true;
@@ -473,19 +472,19 @@ bool PortHandlerDynamixelHubBridge::readRemoteBaudRate(uint8_t service_id, int *
 
 bool PortHandlerDynamixelHubBridge::setVerifiedBaudRate(uint8_t service_id, int baudrate)
 {
-  const int wanted = baudIndex(baudrate);
-  if (socket_fd_ < 0 || service_id > MAX_ID || wanted < 0) return false;
+  const int wanted = service_id <= MAX_ID ? baudIndex(baudrate) : -1;
+  if (socket_fd_ < 0 || wanted < 0) return false;
   const std::string name = dynamixel_hub::kServicePrefix + target_ip_ + ":" + std::to_string(DYNAMIXEL_HUB_SERVICE_PORT);
   PortHandlerDynamixelHubService service(name.c_str());
   uint8_t current;
-  if (!service.openPort() || !readChannelSetting(service, service_id, &channel_, &current))
+  if (!service.openPort() || !readChannelSetting(service, service_id, &current))
     return false;
   if (current != wanted) {
     uint8_t error = 0;
     PacketHandler *ph = PacketHandler::getPacketHandler(2.0);
     const uint8_t channel = channel_;
     if (ph->write1ByteTxRx(&service, service_id, 54 + channel - 1, wanted, &error) != COMM_SUCCESS ||
-        error != 0 || !readChannelSetting(service, service_id, &channel_, &current) ||
+        error != 0 || !readChannelSetting(service, service_id, &current) ||
         channel_ != channel || current != wanted) return false;
   }
   return setLocalBaudRate(baudrate);
@@ -603,7 +602,7 @@ bool PortHandlerDynamixelHubBridge::fillUdpRecvBuffer()
       for (auto *hdr = CMSG_FIRSTHDR(&msg); hdr; hdr = CMSG_NXTHDR(&msg, hdr)) {
         if (hdr->cmsg_level == SOL_SOCKET && hdr->cmsg_type == SCM_TIMESTAMPNS &&
             hdr->cmsg_len >= CMSG_LEN(sizeof(timespec))) {
-          timespec stamp;
+          timespec stamp{};
           memcpy(&stamp, CMSG_DATA(hdr), sizeof(stamp));
           datagram_stamp_ns_ = static_cast<int64_t>(stamp.tv_sec) * 1000000000 + stamp.tv_nsec;
           break;
