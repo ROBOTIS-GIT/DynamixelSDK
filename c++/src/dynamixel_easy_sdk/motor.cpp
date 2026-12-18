@@ -480,7 +480,7 @@ Result<StagedCommand, DxlError> Motor::stageSetGoalPosition(int32_t position)
     item_result.value().address,
     item_result.value().size,
     data,
-    {StatusRequest::UPDATE_TORQUE_STATUS, StatusRequest::CHECK_OPERATING_MODE},
+    {StatusRequest::CHECK_TORQUE_ON, StatusRequest::CHECK_OPERATING_MODE},
     this,
     {OperatingMode::POSITION, OperatingMode::EXTENDED_POSITION, OperatingMode::CURRENT_BASED_POSITION}
   );
@@ -503,7 +503,7 @@ Result<StagedCommand, DxlError> Motor::stageSetGoalVelocity(int32_t velocity)
     item_result.value().address,
     item_result.value().size,
     data,
-    {StatusRequest::UPDATE_TORQUE_STATUS, StatusRequest::CHECK_OPERATING_MODE},
+    {StatusRequest::CHECK_TORQUE_ON, StatusRequest::CHECK_OPERATING_MODE},
     this,
     {OperatingMode::VELOCITY}
   );
@@ -526,7 +526,7 @@ Result<StagedCommand, DxlError> Motor::stageSetGoalCurrent(int16_t current)
     item_result.value().address,
     item_result.value().size,
     data,
-    {StatusRequest::UPDATE_TORQUE_STATUS, StatusRequest::CHECK_OPERATING_MODE},
+    {StatusRequest::CHECK_TORQUE_ON, StatusRequest::CHECK_OPERATING_MODE},
     this,
     {OperatingMode::CURRENT, OperatingMode::CURRENT_BASED_POSITION}
   );
@@ -549,7 +549,7 @@ Result<StagedCommand, DxlError> Motor::stageSetGoalPWM(int16_t pwm)
     item_result.value().address,
     item_result.value().size,
     data,
-    {StatusRequest::UPDATE_TORQUE_STATUS},
+    {StatusRequest::CHECK_TORQUE_ON},
     this
   );
   return cmd;
