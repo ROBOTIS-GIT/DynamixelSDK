@@ -33,16 +33,22 @@ namespace dynamixel
 
 ////////////////////////////////////////////////////////////////////////////////
 /// @brief Group handler for Optimized Sync Read.
+/// One group at a time may configure a PortHandler. The devices retain the ID
+/// order for all Optimized Sync operations, including write-only requests.
+/// Finish pending replies before clearing or destroying the group. Closing the
+/// port invalidates the configuration. Serialize transport changes, other I/O
+/// and changes to a group's parameters with its requests.
 ////////////////////////////////////////////////////////////////////////////////
 class WINDECLSPEC GroupOptimizedSyncRead : public GroupHandler
 {
 private:
+  class Access;
+  std::shared_ptr<PortHandler::OptimizedSyncOwner> owner_;
   uint16_t                                read_start_address_;
   uint16_t                                read_data_length_;
   std::map<uint8_t, std::vector<uint8_t>> read_data_;
   std::map<uint8_t, uint8_t>              error_;
   bool                                    last_result_;
-  bool                                    read_configured_;
   bool                                    errors_valid_;
 
   uint16_t write_data_length_;
@@ -89,7 +95,8 @@ public:
 
   ////////////////////////////////////////////////////////////////////////////////
   /// @brief Register IDs and set the read address and length.
-  ///        Resets the previous configuration.
+  ///        Replaces this group's configuration. A different group must first
+  ///        call clearParam() or be destroyed, otherwise returns COMM_PORT_BUSY.
   ////////////////////////////////////////////////////////////////////////////////
   int   configureRead (uint8_t *id_list, uint16_t id_count,
                        uint16_t start_address, uint16_t data_length);

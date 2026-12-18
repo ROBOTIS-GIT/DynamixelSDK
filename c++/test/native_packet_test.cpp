@@ -24,6 +24,7 @@
 #include <iostream>
 #include <memory>
 #include <stdexcept>
+#include <thread>
 #include <type_traits>
 #include <vector>
 
@@ -57,7 +58,7 @@ public:
   std::vector<uint8_t> ack_ids{1};
   MemoryPort() {is_using_ = false;}
   bool openPort() override {return true;}
-  void closePort() override {}
+  void closePort() override {resetOptimizedSync();}
   void clearPort() override {rx.clear();}
   void setPortName(const char *) override {}
   char * getPortName() override {static char name[] = "memory"; return name;}
@@ -153,6 +154,171 @@ void testWriteInitialization()
     updated[11] == 0x12 && updated[12] == 0x34, "update order does not change slot order");
 }
 
+void testOptimizedPortOwnership()
+{
+  using Group = dynamixel::GroupOptimizedSyncRead;
+  auto * ph = dynamixel::Protocol2PacketHandler::getInstance();
+  MemoryPort port, second;
+  port.ack_ids = {1, 2};
+  second.ack_ids = {2, 1};
+  uint8_t ids[] = {1, 2}, reverse[] = {2, 1}, unrelated[] = {3, 4};
+  uint8_t values[] = {0x11, 0x11, 0x22, 0x22};
+  auto configure = [&](Group & group, uint8_t * order) {
+      check(group.configureRead(order, 2, 700, 2) == COMM_SUCCESS &&
+        group.configureWrite(order, 2, 600, 2) == COMM_SUCCESS &&
+        group.changeParam(1, values) && group.changeParam(2, values + 2), "configure both slots");
+    };
+  auto inactive = [&](Group & group) {
+      const auto count = port.sent.size();
+      check(group.configureWrite(ids, 2, 600, 2) == COMM_NOT_AVAILABLE &&
+        group.txRxRead() == COMM_NOT_AVAILABLE && group.txWrite() == COMM_NOT_AVAILABLE &&
+        group.txReadAfterWrite(0) == COMM_NOT_AVAILABLE &&
+        group.rxPacket() == COMM_NOT_AVAILABLE && port.sent.size() == count,
+        "a stale group must not access the port");
+    };
+
+  Group first(&port, ph), other(&port, ph), independent(&second, ph), detached(nullptr, ph);
+  inactive(detached);
+  configure(first, ids);
+  configure(independent, reverse);
+  const auto before = port.sent.size();
+  for (auto * order : {ids, reverse, unrelated}) {
+    check(other.configureRead(order, 2, 700, 2) == COMM_PORT_BUSY,
+      "only one Optimized configuration per port");
+  }
+  inactive(other);
+  uint8_t raw[] = {0, 0, 0, 0, BROADCAST_ID, 10, 0, INST_OPTIMIZED_SYNC_READ,
+    OPTIMIZED_SYNC_CONFIG_WRITE, 0, 0, 2, 0, 2, 1, 0, 0};
+  check(ph->optimizedSyncConfigTx(&port, OPTIMIZED_SYNC_CONFIG_READ, 700, 2, reverse, 2) ==
+    COMM_PORT_BUSY &&
+    ph->optimizedSyncConfigTx(&port, OPTIMIZED_SYNC_CONFIG_WRITE, 600, 2, reverse, 2) ==
+    COMM_PORT_BUSY && ph->txPacket(&port, raw) == COMM_PORT_BUSY &&
+    ph->optimizedSyncWriteTx(&port, values, 4) == COMM_PORT_BUSY &&
+    ph->optimizedSyncReadAndWriteTx(&port, values, 4, 2, 2, 0) == COMM_PORT_BUSY &&
+    port.sent.size() == before && !port.is_using_, "direct packets cannot bypass ownership");
+
+  check(first.txWrite() == COMM_SUCCESS && port.sent.back()[9] == 0x11 &&
+    independent.txWrite() == COMM_SUCCESS && second.sent.back()[9] == 0x22,
+    "rejected configuration preserves each port's slot order");
+  uint8_t sync[] = {1, 42}, bulk[] = {1, 65, 0, 1, 0, 42};
+  check(ph->syncWriteTxOnly(&port, 65, 1, sync, sizeof(sync)) == COMM_SUCCESS &&
+    ph->bulkWriteTxOnly(&port, bulk, sizeof(bulk)) == COMM_SUCCESS, "ordinary group I/O");
+  check(ph->optimizedSyncReadTx(&port, 2, 2) == COMM_SUCCESS, "standalone read request");
+  port.response(true);
+  check(first.rxPacket() == COMM_SUCCESS && first.getData(1, 700, 2) == 0x1234,
+    "standalone read can be received by the active group");
+
+  port.ack_ids = {2, 1};
+  configure(first, reverse);
+  check(first.txWrite() == COMM_SUCCESS && port.sent.back()[9] == 0x22, "owner can change order");
+  first.clearParam();
+  configure(other, reverse);
+  inactive(first);
+  port.response(true);
+  check(other.rxPacket() == COMM_SUCCESS && other.isAvailable(2, 700, 2), "sample before close");
+  port.closePort();
+  check(port.openPort() && !other.isAvailable(2, 700, 2) && !other.changeParam(2, values),
+    "reopening discards prior samples and configuration");
+  inactive(other);
+  port.ack_ids = {1, 2};
+  configure(first, ids);
+  inactive(other);
+  other.clearParam();
+  check(first.txReadAfterWrite(0) == COMM_SUCCESS, "stale clear preserves new owner");
+  port.response(true);
+  check(other.rxPacket() == COMM_NOT_AVAILABLE && first.rxPacket() == COMM_SUCCESS,
+    "a stale receiver cannot consume the new owner's response");
+
+  port.drop_ack = true;
+  check(first.configureWrite(ids, 2, 600, 2) == COMM_RX_TIMEOUT &&
+    first.txWrite() == COMM_NOT_AVAILABLE && first.txReadAfterWrite(0) == COMM_NOT_AVAILABLE &&
+    other.configureRead(reverse, 2, 700, 2) == COMM_PORT_BUSY,
+    "lost write configuration ACK disables writes but preserves the read configuration");
+  check(first.configureRead(ids, 2, 700, 2) == COMM_RX_TIMEOUT, "lost configuration ACK");
+  inactive(first);
+  port.drop_ack = false;
+  {
+    Group temporary(&port, ph);
+    configure(temporary, ids);
+  }
+  configure(other, ids);
+  other.removeParam(1);
+  check(ph->optimizedSyncConfigTx(&port, OPTIMIZED_SYNC_CONFIG_READ, 700, 2, ids, 2) ==
+    COMM_SUCCESS, "direct configuration after release");
+  uint8_t status[1024] = {};
+  check(ph->rxPacket(&port, status, true) == COMM_SUCCESS, "direct configuration reply");
+}
+
+void testConcurrentConfiguration()
+{
+  MemoryPort port;
+  auto * ph = dynamixel::Protocol2PacketHandler::getInstance();
+  dynamixel::GroupOptimizedSyncRead first(&port, ph), second(&port, ph);
+  uint8_t id = 1;
+  int result = COMM_TX_FAIL;
+  std::thread contender([&]() {result = second.configureRead(&id, 1, 700, 2);});
+  const int initial = first.configureRead(&id, 1, 700, 2);
+  contender.join();
+  check(((initial == COMM_SUCCESS && result == COMM_PORT_BUSY) ||
+    (initial == COMM_PORT_BUSY && result == COMM_SUCCESS)) && port.sent.size() == 1,
+    "concurrent groups cannot both configure the same port");
+
+  first.clearParam();
+  second.clearParam();
+  check(ph->optimizedSyncConfigTx(&port, OPTIMIZED_SYNC_CONFIG_READ, 700, 2, &id, 1) ==
+    COMM_SUCCESS && first.configureRead(&id, 1, 700, 2) == COMM_PORT_BUSY,
+    "a direct configuration must finish before a group can take over");
+  std::thread receiver([&]() {
+      uint8_t reply[1024] = {};
+      result = ph->rxPacket(&port, reply, true);
+    });
+  const int retry = first.configureRead(&id, 1, 700, 2);
+  receiver.join();
+  check(result == COMM_SUCCESS && (retry == COMM_SUCCESS ||
+    (retry == COMM_PORT_BUSY && first.configureRead(&id, 1, 700, 2) == COMM_SUCCESS)) &&
+    port.sent.size() == 3, "take over once the direct configuration reply is consumed");
+}
+
+void testSlowOptimizedPort()
+{
+  class SlowPort : public MemoryPort
+  {
+  public:
+    int writePort(uint8_t * p, int n) override
+    {
+      const int written = MemoryPort::writePort(p, n);
+      if (p[8] == OPTIMIZED_SYNC_READ) {response(true);}
+      return written;
+    }
+    void setPacketTimeout(uint16_t n) override
+    {
+      MemoryPort::setPacketTimeout(n);
+      const double byte_ms = 10000.0 / baudrate;
+      // A buffered write returns before the request has left the serial port.
+      const auto wire_bytes = static_cast<double>(sent.back().size() + rx.size());
+      if (n * byte_ms + 2.0 < wire_bytes * byte_ms) {rx.clear();}
+    }
+  } port;
+  port.baudrate = 9600;
+  auto * ph = dynamixel::Protocol2PacketHandler::getInstance();
+  dynamixel::GroupOptimizedSyncRead group(&port, ph);
+  uint8_t ids[] = {1, 2};
+  check(group.configureRead(ids, 1, 700, 2) == COMM_SUCCESS && port.timeout_bytes == 16 + 12,
+    "9600 baud configuration includes request and acknowledgement");
+  check(group.configureWrite(ids, 1, 600, 2) == COMM_SUCCESS && port.timeout_bytes == 16 + 12,
+    "9600 baud write configuration");
+  check(group.txRxRead() == COMM_SUCCESS && port.timeout_bytes == 11 + 14,
+    "9600 baud single-slot read");
+  port.ack_ids = {1, 2};
+  check(group.configureRead(ids, 2, 700, 2) == COMM_SUCCESS && port.timeout_bytes == 17 + 16 &&
+    group.txRxRead() == COMM_SUCCESS && port.timeout_bytes == 11 + 20,
+    "one combined response prefix for multiple IDs");
+  group.clearParam();
+  check(ph->optimizedSyncConfigTx(&port, OPTIMIZED_SYNC_CONFIG_READ, 0xffff, 0xfd, ids, 2) ==
+    COMM_SUCCESS && port.sent.back().size() == 18 && port.timeout_bytes == 18 + 16,
+    "configuration budget uses the stuffed request size");
+}
+
 void testUnstuffedStatus()
 {
   MemoryPort port;
@@ -218,6 +384,9 @@ int main()
   try {
     testStatusBuffer();
     testWriteInitialization();
+    testOptimizedPortOwnership();
+    testConcurrentConfiguration();
+    testSlowOptimizedPort();
     testUnstuffedStatus();
     testOptimizedWireLength();
     MemoryPort port;

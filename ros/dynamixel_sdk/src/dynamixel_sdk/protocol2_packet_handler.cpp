@@ -78,6 +78,15 @@ namespace
 std::atomic<bool> debug_mode{false};
 std::atomic<RxPacketObserver> rx_packet_observer{nullptr};
 thread_local RxFailureCapture * scoped_failure_capture = nullptr;
+
+// txPacket has already updated the request length for byte stuffing.
+// The combined status has an eight-byte prefix followed by unstuffed slots.
+uint16_t optimizedRoundTripBytes(const uint8_t *packet, uint32_t slot_bytes)
+{
+  const uint32_t tx_bytes = DXL_MAKEWORD(packet[PKT_LENGTH_L], packet[PKT_LENGTH_H]) + 7u;
+  return static_cast<uint16_t>(tx_bytes + 8u + slot_bytes);
+}
+
 // A status buffer for a short acknowledgement cannot hold a delayed read reply.
 int expectedStatusParameters(const uint8_t * request)
 {
@@ -338,9 +347,30 @@ int Protocol2PacketHandler::txPacket(PortHandler *port, uint8_t *txpacket)
   uint16_t total_packet_length   = 0;
   uint16_t written_packet_length = 0;
 
-  if (port->is_using_)
+  std::unique_lock<PortHandler::OptimizedSyncMutex> access;
+  if (txpacket[PKT_INSTRUCTION] == INST_OPTIMIZED_SYNC_READ)
+  {
+    access = std::unique_lock<PortHandler::OptimizedSyncMutex>(
+      port->optimized_sync_mutex_, std::try_to_lock);
+    if (!access.owns_lock())
+      return COMM_PORT_BUSY;
+
+    if (const auto owner = port->optimized_sync_owner_.lock())
+    {
+      const uint16_t length = DXL_MAKEWORD(txpacket[PKT_LENGTH_L], txpacket[PKT_LENGTH_H]);
+      if (length < 4)
+        return COMM_TX_ERROR;
+      const uint8_t option = txpacket[PKT_PARAMETER0];
+      // A standalone read contains no ID list or write payload.
+      const bool read_only = length == 4 && option == OPTIMIZED_SYNC_READ;
+      if (!read_only && (owner->authorized_option == 0 || owner->authorized_option != option))
+        return COMM_PORT_BUSY;
+      owner->authorized_option = 0;
+    }
+  }
+
+  if (port->is_using_.exchange(true))
     return COMM_PORT_BUSY;
-  port->is_using_ = true;
 
   // byte stuffing for header
   addStuffing(txpacket);
@@ -1285,7 +1315,7 @@ int Protocol2PacketHandler::optimizedSyncConfigTx(PortHandler *port, uint8_t con
 
   result = txPacket(port, txpacket);
   if (COMM_SUCCESS == result)
-    port->setPacketTimeout((uint16_t)(10 + (4 * id_count)));
+    port->setPacketTimeout(optimizedRoundTripBytes(txpacket, 4u * id_count));
 
   return result;
 }
@@ -1312,7 +1342,7 @@ int Protocol2PacketHandler::optimizedSyncReadTx(PortHandler *port, uint16_t read
 
   result = txPacket(port, txpacket);
   if (COMM_SUCCESS == result)
-    port->setPacketTimeout((uint16_t)((11 + read_data_length) * id_count));
+    port->setPacketTimeout(optimizedRoundTripBytes(txpacket, (4u + read_data_length) * id_count));
 
   return result;
 }
@@ -1354,12 +1384,12 @@ int Protocol2PacketHandler::optimizedSyncReadAndWriteTx(PortHandler *port, uint8
   struct ReadAfterWrite
   {
     uint32_t parameter_bytes;
-    uint32_t response_bytes;
+    uint32_t slot_bytes;
     uint16_t delay_usec;
   };
   const ReadAfterWrite request = {
     3u + data_block_length,
-    8u + (read_data_length + 4u) * id_count,
+    (read_data_length + 4u) * id_count,
     static_cast<uint16_t>(return_delay_usec > UINT16_MAX ? UINT16_MAX : return_delay_usec)
   };
   if (!optimized_sync::requestFits(request.parameter_bytes))
@@ -1386,11 +1416,10 @@ int Protocol2PacketHandler::optimizedSyncReadAndWriteTx(PortHandler *port, uint8
 
   if (COMM_SUCCESS == result)
   {
-    const uint32_t tx_bytes = DXL_MAKEWORD(txpacket[PKT_LENGTH_L], txpacket[PKT_LENGTH_H]) + 7u;
     // Round the return delay up to whole 8N1 byte times so the port adds its own latency.
     constexpr uint32_t scale = 10u * 1000000u;
     const uint32_t delay_bytes = (static_cast<uint64_t>(request.delay_usec) * baudrate + scale - 1) / scale;
-    const uint32_t timeout_bytes = tx_bytes + request.response_bytes + delay_bytes;
+    const uint32_t timeout_bytes = optimizedRoundTripBytes(txpacket, request.slot_bytes) + delay_bytes;
     if (timeout_bytes <= UINT16_MAX)
       port->setPacketTimeout(static_cast<uint16_t>(timeout_bytes));
     else

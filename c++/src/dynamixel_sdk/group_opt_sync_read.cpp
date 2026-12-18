@@ -35,12 +35,47 @@ const int PKT_PARAMETER0   = 8;
 
 using namespace dynamixel;
 
+class GroupOptimizedSyncRead::Access
+{
+public:
+  explicit Access(GroupOptimizedSyncRead &group)
+  {
+    if (group.port_ == nullptr)
+      return;
+    lock_ = std::unique_lock<PortHandler::OptimizedSyncMutex>(
+      group.port_->optimized_sync_mutex_, std::try_to_lock);
+    if (lock_.owns_lock())
+    {
+      owner_ = group.port_->optimized_sync_owner_.lock();
+      if (owner_ && owner_ != group.owner_)
+        lock_.unlock();
+    }
+  }
+
+  bool busy() const { return !lock_.owns_lock(); }
+  bool configured() const { return !busy() && owner_ != nullptr; }
+
+  void authorize(uint8_t option)
+  {
+    owner_->authorized_option = option;
+  }
+
+  ~Access()
+  {
+    if (configured())
+      owner_->authorized_option = 0;
+  }
+
+private:
+  std::unique_lock<PortHandler::OptimizedSyncMutex> lock_;
+  std::shared_ptr<PortHandler::OptimizedSyncOwner> owner_;
+};
+
 GroupOptimizedSyncRead::GroupOptimizedSyncRead(PortHandler *port, PacketHandler *ph)
   : GroupHandler(port, ph),
     read_start_address_(0),
     read_data_length_(0),
     last_result_(false),
-    read_configured_(false),
     errors_valid_(false),
     write_data_length_(0),
     write_configured_(false)
@@ -49,7 +84,7 @@ GroupOptimizedSyncRead::GroupOptimizedSyncRead(PortHandler *port, PacketHandler 
 
 bool GroupOptimizedSyncRead::addParam(uint8_t id, uint8_t *data)
 {
-  if (!write_configured_ || data == nullptr)
+  if (!write_configured_ || !owner_ || !owner_->valid || data == nullptr)
     return false;
 
   const auto slot = std::find(id_list_.begin(), id_list_.end(), id);
@@ -69,7 +104,7 @@ bool GroupOptimizedSyncRead::changeParam(uint8_t id, uint8_t *data)
 
 void GroupOptimizedSyncRead::removeParam(uint8_t id)
 {
-  if (!read_configured_)
+  if (!owner_)
     return;
 
   auto it = std::find(id_list_.begin(), id_list_.end(), id);
@@ -82,6 +117,7 @@ void GroupOptimizedSyncRead::removeParam(uint8_t id)
 
 void GroupOptimizedSyncRead::clearParam()
 {
+  owner_.reset();
   id_list_.clear();
   read_data_.clear();
   error_.clear();
@@ -89,14 +125,14 @@ void GroupOptimizedSyncRead::clearParam()
 
   errors_valid_     = false;
   last_result_      = false;
-  read_configured_  = false;
   write_configured_ = false;
   pending_write_ids_.reset();
 }
 
 int GroupOptimizedSyncRead::rxPacket()
 {
-  if (!read_configured_)
+  Access access(*this);
+  if (!access.configured())
     return COMM_NOT_AVAILABLE;
   return rxPacket(read_data_length_, true);
 }
@@ -142,7 +178,8 @@ int GroupOptimizedSyncRead::rxPacket(uint16_t data_length, bool store_data)
 int GroupOptimizedSyncRead::configureRead(uint8_t *id_list, uint16_t id_count,
                                     uint16_t start_address, uint16_t data_length)
 {
-  if (ph_->getProtocolVersion() == 1.0 || id_list == nullptr || id_count == 0)
+  if (port_ == nullptr || ph_ == nullptr || ph_->getProtocolVersion() == 1.0 ||
+      id_list == nullptr || id_count == 0)
     return COMM_NOT_AVAILABLE;
 
   if (data_length == 0 || !optimized_sync::replyFits(id_count, data_length) ||
@@ -161,6 +198,10 @@ int GroupOptimizedSyncRead::configureRead(uint8_t *id_list, uint16_t id_count,
     }
   }
 
+  Access access(*this);
+  if (access.busy() || port_->is_using_)
+    return COMM_PORT_BUSY;
+
   clearParam();
 
   read_start_address_ = start_address;
@@ -174,8 +215,12 @@ int GroupOptimizedSyncRead::configureRead(uint8_t *id_list, uint16_t id_count,
     error_[id]      = 0;
   }
 
+  auto owner = std::make_shared<PortHandler::OptimizedSyncOwner>();
+  port_->optimized_sync_owner_ = owner;
+  owner->authorized_option = OPTIMIZED_SYNC_CONFIG_READ;
   int result = ph_->optimizedSyncConfigTx(port_, OPTIMIZED_SYNC_CONFIG_READ, read_start_address_,
-                                        read_data_length_, id_list, id_count);
+                                         read_data_length_, id_list, id_count);
+  owner->authorized_option = 0;
   if (result != COMM_SUCCESS)
     return result;
 
@@ -183,14 +228,15 @@ int GroupOptimizedSyncRead::configureRead(uint8_t *id_list, uint16_t id_count,
   if (result != COMM_SUCCESS)
     return result;
 
-  read_configured_ = true;
+  owner_ = owner;
   return result;
 }
 
 int GroupOptimizedSyncRead::configureWrite(uint8_t *id_list, uint16_t id_count,
                                      uint16_t start_address, uint16_t data_length)
 {
-  if (!read_configured_)
+  Access access(*this);
+  if (!access.configured())
     return COMM_NOT_AVAILABLE;
 
   if (ph_->getProtocolVersion() == 1.0 || id_list == nullptr || id_count == 0)
@@ -209,6 +255,9 @@ int GroupOptimizedSyncRead::configureWrite(uint8_t *id_list, uint16_t id_count,
       static_cast<uint32_t>(start_address) + data_length > 0x10000u)
     return COMM_TX_ERROR;
 
+  if (port_->is_using_)
+    return COMM_PORT_BUSY;
+
   // Once a configuration packet goes out, a missing ACK leaves device state unknown.
   write_configured_ = false;
   errors_valid_ = false;
@@ -219,6 +268,7 @@ int GroupOptimizedSyncRead::configureWrite(uint8_t *id_list, uint16_t id_count,
   for (uint8_t id : id_list_)
     pending_write_ids_.set(id);
 
+  access.authorize(OPTIMIZED_SYNC_CONFIG_WRITE);
   int result = ph_->optimizedSyncConfigTx(port_, OPTIMIZED_SYNC_CONFIG_WRITE, start_address,
                                         write_data_length_, id_list, id_count);
   if (result != COMM_SUCCESS)
@@ -234,7 +284,8 @@ int GroupOptimizedSyncRead::configureWrite(uint8_t *id_list, uint16_t id_count,
 
 int GroupOptimizedSyncRead::txRxRead()
 {
-  if (!read_configured_)
+  Access access(*this);
+  if (!access.configured())
     return COMM_NOT_AVAILABLE;
 
   last_result_ = false;
@@ -243,34 +294,39 @@ int GroupOptimizedSyncRead::txRxRead()
   if (result != COMM_SUCCESS)
     return result;
 
-  return rxPacket();
+  return rxPacket(read_data_length_, true);
 }
 
 int GroupOptimizedSyncRead::txWrite()
 {
-  if (!write_configured_ || pending_write_ids_.any())
+  Access access(*this);
+  if (!access.configured() || !write_configured_ || pending_write_ids_.any())
     return COMM_NOT_AVAILABLE;
 
   const auto length = static_cast<uint16_t>(id_list_.size() * write_data_length_);
+  access.authorize(OPTIMIZED_SYNC_WRITE);
   return ph_->optimizedSyncWriteTx(port_, write_data_.get(), length);
 }
 
 int GroupOptimizedSyncRead::txReadAfterWrite(uint32_t tRD_usec)
 {
-  if (!read_configured_ || !write_configured_ || pending_write_ids_.any())
+  Access access(*this);
+  if (!access.configured() || !write_configured_ || pending_write_ids_.any())
     return COMM_NOT_AVAILABLE;
 
   last_result_ = false;
   errors_valid_ = false;
   const auto count = static_cast<uint16_t>(id_list_.size());
   const auto length = static_cast<uint16_t>(count * write_data_length_);
+  access.authorize(OPTIMIZED_SYNC_READ_AND_WRITE);
   return ph_->optimizedSyncReadAndWriteTx(port_, write_data_.get(), length,
                                           read_data_length_, count, tRD_usec);
 }
 
 bool GroupOptimizedSyncRead::isAvailable(uint8_t id, uint16_t address, uint16_t data_length)
 {
-  return last_result_ && read_data_.count(id) != 0 && address >= read_start_address_ &&
+  return owner_ && owner_->valid && last_result_ && read_data_.count(id) != 0 &&
+         address >= read_start_address_ &&
          static_cast<uint32_t>(address) + data_length <=
          static_cast<uint32_t>(read_start_address_) + read_data_length_;
 }
@@ -295,7 +351,8 @@ uint32_t GroupOptimizedSyncRead::getData(uint8_t id, uint16_t address, uint16_t 
 
 bool GroupOptimizedSyncRead::getError(uint8_t id, uint8_t *error)
 {
-  if (!errors_valid_ || ph_->getProtocolVersion() == 1.0 || error == nullptr || error_.find(id) == error_.end())
+  if ((owner_ && !owner_->valid) || !errors_valid_ ||
+      ph_->getProtocolVersion() == 1.0 || error == nullptr || error_.find(id) == error_.end())
     return false;
 
   *error = error_[id];

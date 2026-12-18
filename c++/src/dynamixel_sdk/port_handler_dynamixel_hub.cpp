@@ -188,6 +188,7 @@ bool PortHandlerDynamixelHubService::openPort()
 
 void PortHandlerDynamixelHubService::closePort()
 {
+  resetOptimizedSync();
   if (socket_fd_ >= 0) {
     close(socket_fd_);
     socket_fd_ = -1;
@@ -377,6 +378,7 @@ bool PortHandlerDynamixelHubBridge::openPort()
 
 void PortHandlerDynamixelHubBridge::closePort()
 {
+  resetOptimizedSync();
   timestamp_rx_ = false;
   last_read_stamp_ns_ = 0;
   if (socket_fd_ >= 0) {

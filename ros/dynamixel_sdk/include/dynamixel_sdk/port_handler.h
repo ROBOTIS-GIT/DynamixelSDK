@@ -46,6 +46,9 @@
 #endif
 
 #include <stdint.h>
+#include <atomic>
+#include <memory>
+#include <mutex>
 
 namespace dynamixel
 {
@@ -55,6 +58,55 @@ namespace dynamixel
 ////////////////////////////////////////////////////////////////////////////////
 class WINDECLSPEC PortHandler
 {
+ private:
+  friend class GroupOptimizedSyncRead;
+  friend class Protocol2PacketHandler;
+
+  struct OptimizedSyncOwner
+  {
+    std::atomic<bool> valid{true};
+    uint8_t authorized_option = 0;
+  };
+#if defined(__GLIBCXX__) && !defined(_GLIBCXX_HAS_GTHREADS)
+  // Bare-metal libstdc++ does not provide recursive_mutex. The group calls
+  // txPacket on the same thread while it owns the configuration.
+  class OptimizedSyncMutex
+  {
+   public:
+    bool try_lock()
+    {
+      static thread_local char context;
+      void *expected = nullptr;
+      if (!holder_.compare_exchange_strong(expected, &context) && expected != &context)
+        return false;
+      ++depth_;
+      return true;
+    }
+
+    void lock() { while (!try_lock()) {} }
+    void unlock() { if (--depth_ == 0) holder_ = nullptr; }
+
+   private:
+    std::atomic<void *> holder_{nullptr};
+    unsigned depth_ = 0;
+  };
+#else
+  using OptimizedSyncMutex = std::recursive_mutex;
+#endif
+  OptimizedSyncMutex optimized_sync_mutex_;
+  std::weak_ptr<OptimizedSyncOwner> optimized_sync_owner_;
+
+ protected:
+  /// Call when closing or replacing the transport, not when flushing its input.
+  void resetOptimizedSync()
+  {
+    const std::lock_guard<OptimizedSyncMutex> lock(optimized_sync_mutex_);
+    if (const auto owner = optimized_sync_owner_.lock())
+      owner->valid = false;
+    optimized_sync_owner_.reset();
+    is_using_ = false;
+  }
+
  public:
   static const int DEFAULT_BAUDRATE_ = 57600; ///< Default Baudrate
 
@@ -64,7 +116,7 @@ class WINDECLSPEC PortHandler
   ////////////////////////////////////////////////////////////////////////////////
   static PortHandler *getPortHandler(const char *port_name);
 
-  bool   is_using_; ///< shows whether the port is in use
+  std::atomic<bool> is_using_{false}; ///< Set from transmission until the reply is consumed.
 
   virtual ~PortHandler() { }
 

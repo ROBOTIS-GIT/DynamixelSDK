@@ -86,5 +86,5 @@ target_link_libraries(rx_failure_capture_test PRIVATE ${_dxl_link_target} Thread
 add_test(NAME rx_failure_capture_packets COMMAND rx_failure_capture_test)
 
 add_executable(native_packet_test native_packet_test.cpp)
-target_link_libraries(native_packet_test PRIVATE ${_dxl_link_target})
+target_link_libraries(native_packet_test PRIVATE ${_dxl_link_target} Threads::Threads)
 add_test(NAME native_optimized_packets COMMAND native_packet_test)

@@ -615,6 +615,9 @@ class WINDECLSPEC PacketHandler
 
   virtual int fastSyncReadTx(PortHandler *port, uint16_t start_address, uint16_t data_length, uint8_t *param, uint16_t param_length) = 0;
   /// @brief Protocol 2.0 only (INST_OPTIMIZED_SYNC_READ + Option 0x82 or 0x83).
+  /// @note While a GroupOptimizedSyncRead owns this PortHandler, use the group
+  ///       for configuration and writes. Direct calls return COMM_PORT_BUSY.
+  ///       A standalone read can still be received through the group.
   /// @param config_option OPTIMIZED_SYNC_CONFIG_READ (0x82) or OPTIMIZED_SYNC_CONFIG_WRITE (0x83)
   /// @param length read byte count (read config) or write byte count (write config)
   virtual int optimizedSyncConfigTx(PortHandler *port, uint8_t config_option, uint16_t address, uint16_t length, uint8_t *id_list, uint16_t id_count) = 0;

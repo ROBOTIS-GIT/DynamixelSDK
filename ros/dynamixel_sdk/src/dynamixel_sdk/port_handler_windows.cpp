@@ -58,6 +58,7 @@ bool PortHandlerWindows::openPort()
 
 void PortHandlerWindows::closePort()
 {
+  resetOptimizedSync();
   if (serial_handle_ != INVALID_HANDLE_VALUE)
   {
     CloseHandle(serial_handle_);
