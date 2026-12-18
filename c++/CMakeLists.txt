@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.10)
 
 # Standalone C++ SDK: configure/build from the c++/ directory (paths below are relative to c++/).
-project(dynamixel_sdk VERSION 4.1.0 LANGUAGES CXX)
+project(dynamixel_sdk VERSION 5.0.0 LANGUAGES CXX)
 
 set(_dxl_pkg "dynamixel_sdk")
 
@@ -28,9 +28,11 @@ set(_dxl_common_sources
   src/dynamixel_sdk/group_sync_write.cpp
   src/dynamixel_sdk/group_fast_bulk_read.cpp
   src/dynamixel_sdk/group_fast_sync_read.cpp
+  src/dynamixel_sdk/group_opt_sync_read.cpp
   src/dynamixel_sdk/group_handler.cpp
   src/dynamixel_sdk/packet_handler.cpp
   src/dynamixel_sdk/port_handler.cpp
+  src/dynamixel_sdk/port_handler_dynamixel_hub.cpp
   src/dynamixel_sdk/protocol1_packet_handler.cpp
   src/dynamixel_sdk/protocol2_packet_handler.cpp
 )
@@ -73,7 +75,7 @@ target_include_directories(dynamixel_sdk PRIVATE
 
 set_target_properties(dynamixel_sdk PROPERTIES
   VERSION ${PROJECT_VERSION}
-  SOVERSION 2
+  SOVERSION 3
   CXX_STANDARD 17
   CXX_STANDARD_REQUIRED ON
   OUTPUT_NAME "dxl_cpp"
@@ -159,7 +161,15 @@ if(DYNAMIXEL_SDK_RUN_LDCONFIG AND UNIX AND NOT APPLE)
 endif()
 
 # --------------------------------------------------------
-# 4. Uninstall / Reinstall Targets
+# 4. Tests
+# --------------------------------------------------------
+include(CTest)
+if(BUILD_TESTING)
+  add_subdirectory(test)
+endif()
+
+# --------------------------------------------------------
+# 5. Uninstall / Reinstall Targets
 # --------------------------------------------------------
 configure_file(
   "${CMAKE_CURRENT_SOURCE_DIR}/cmake/cmake_uninstall.cmake.in"

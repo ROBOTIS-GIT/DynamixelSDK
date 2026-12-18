@@ -1,5 +1,16 @@
 # Dynamixel SDK Release Notes
 
+5.0.0 (2026-12-16)
+------------------
+* Added GroupOptimizedSyncRead for C++ reads, writes and read-after-write operations on supported firmware
+* Added DYNAMIXEL HUB support over TCP and UDP in C++ on Linux and macOS
+* Added response length and ID order checks for Fast Sync Read and Optimized Sync Read
+* Added packet capture for diagnosing communication failures
+* Rebuild C++ clients for ABI 3. Custom PacketHandler subclasses must implement the new Optimized Sync methods
+* ROS 2 packages include the new C++ APIs and retain the 4.1.0 Python API
+* The standalone C and Python SDKs remain at 4.1.0
+* Contributors: Wonho Yun, Woojin Wie
+
 4.1.0 (2026-09-14)
 ------------------
 * Added custom baud rate support on macOS via IOSSIOSPEED for rates over 230400 bps

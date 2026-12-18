@@ -23,6 +23,7 @@
 
 # Compiled Dynamic libraries
 *.so
+/c++/build/*/*.so.*
 *.dylib
 
 # Fortran module files
@@ -54,3 +55,6 @@
 python/build/
 python/dist/
 python/src/dynamixel_sdk.egg-info/
+
+# Locally built optimized communication examples
+/c++/example/test_opt_sync_read

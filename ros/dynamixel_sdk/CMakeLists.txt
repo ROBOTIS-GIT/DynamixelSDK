@@ -36,8 +36,10 @@ set(DYNAMIXEL_SDK_SOURCES
   src/dynamixel_sdk/group_bulk_write.cpp
   src/dynamixel_sdk/group_fast_bulk_read.cpp
   src/dynamixel_sdk/group_fast_sync_read.cpp
+  src/dynamixel_sdk/group_opt_sync_read.cpp
   src/dynamixel_sdk/group_handler.cpp
   src/dynamixel_sdk/port_handler.cpp
+  src/dynamixel_sdk/port_handler_dynamixel_hub.cpp
 )
 
 set(DYNAMIXEL_EASY_SDK_SOURCES
@@ -69,6 +71,8 @@ endif()
 ################################################################################
 # Install
 ################################################################################
+set_target_properties(dynamixel_sdk PROPERTIES VERSION 5.0.0 SOVERSION 3)
+
 install(
   DIRECTORY include/
   DESTINATION include/
@@ -98,6 +102,26 @@ target_compile_definitions(dynamixel_sdk
 ################################################################################
 ament_python_install_package(${PROJECT_NAME} PACKAGE_DIR "src/dynamixel_sdk")
 ament_python_install_package(dynamixel_easy_sdk PACKAGE_DIR "src/dynamixel_easy_sdk")
+
+if(BUILD_TESTING)
+  enable_testing()
+  find_package(Threads REQUIRED)
+  add_executable(native_packet_test test/native_packet_test.cpp)
+  target_link_libraries(native_packet_test PRIVATE dynamixel_sdk Threads::Threads)
+  add_test(NAME native_optimized_packets COMMAND native_packet_test)
+  add_executable(rx_observer_test test/rx_observer_test.cpp)
+  target_link_libraries(rx_observer_test PRIVATE dynamixel_sdk)
+  add_test(NAME rx_observer_packets COMMAND rx_observer_test)
+  add_executable(rx_failure_capture_test test/rx_failure_capture_test.cpp)
+  target_link_libraries(rx_failure_capture_test PRIVATE dynamixel_sdk Threads::Threads)
+  add_test(NAME rx_failure_capture_packets COMMAND rx_failure_capture_test)
+  if(UNIX AND NOT APPLE)
+    # A sourced ROS underlay can otherwise load an older SDK with the same SONAME.
+    set_tests_properties(native_optimized_packets rx_observer_packets rx_failure_capture_packets PROPERTIES
+      ENVIRONMENT "LD_LIBRARY_PATH=$<TARGET_FILE_DIR:dynamixel_sdk>:$ENV{LD_LIBRARY_PATH}"
+    )
+  endif()
+endif()
 
 ################################################################################
 # Macro for ament package

@@ -6,11 +6,11 @@
 # C++ COMPILER, COMPILER FLAGS, AND TARGET PROGRAM NAME
 #---------------------------------------------------------------------
 DIR_DXL     = ../..
-DIR_OBJS    = ./.objects
+DIR_OBJS    = ./.objects/$(MAJ_VERSION)
 
 INSTALL_ROOT = /usr/local
 
-MAJ_VERSION = 2
+MAJ_VERSION = 3
 MIN_VERSION = 0
 REV_VERSION = 0
 
@@ -25,19 +25,17 @@ STRIP       = strip
 AR          = ar
 ARFLAGS     = cr
 LD          = g++
-LDFLAGS     = -shared -fPIC #-Wl,-soname,dxl
-LD_CONFIG   = ldconfig
-CP          = cp
+LDFLAGS     = -shared -fPIC -Wl,-soname,$(TARGET1)
+LD_CONFIG   = $(if $(filter /usr /usr/local,$(INSTALL_ROOT)),ldconfig)
 CP_ALL      = cp -r
 RM          = rm
 RM_ALL      = rm -rf
-SYMLINK     = ln -s
 MKDIR       = mkdir
 CC          = gcc
 CX          = g++
 CONTROL_TABLE_PATH_FLAG = -DCONTROL_TABLE_PATH=\"$(INSTALL_ROOT)/share/dynamixel_sdk/control_table\"
 CCFLAGS     = -O2 -O3 -DLINUX -D_GNU_SOURCE -Wall -c $(INCLUDES) -fPIC -g $(CONTROL_TABLE_PATH_FLAG)
-CXFLAGS     = -O2 -O3 -DLINUX -D_GNU_SOURCE -Wall -c $(INCLUDES) -fPIC -g $(CONTROL_TABLE_PATH_FLAG)
+CXFLAGS     = -std=c++17 -O2 -O3 -DLINUX -D_GNU_SOURCE -Wall -c $(INCLUDES) -fPIC -g $(CONTROL_TABLE_PATH_FLAG)
 INCLUDES    += -I$(DIR_DXL)/include/dynamixel_sdk
 INCLUDES    += -I$(DIR_DXL)/include
 
@@ -55,9 +53,11 @@ SOURCES  = src/dynamixel_sdk/group_bulk_read.cpp \
            src/dynamixel_sdk/group_sync_write.cpp \
            src/dynamixel_sdk/group_fast_bulk_read.cpp \
            src/dynamixel_sdk/group_fast_sync_read.cpp \
+           src/dynamixel_sdk/group_opt_sync_read.cpp \
            src/dynamixel_sdk/group_handler.cpp \
            src/dynamixel_sdk/packet_handler.cpp \
            src/dynamixel_sdk/port_handler.cpp \
+           src/dynamixel_sdk/port_handler_dynamixel_hub.cpp \
            src/dynamixel_sdk/protocol1_packet_handler.cpp \
            src/dynamixel_sdk/protocol2_packet_handler.cpp \
            src/dynamixel_sdk/port_handler_linux.cpp \
@@ -74,23 +74,9 @@ OBJECTS=$(addsuffix .o,$(addprefix $(DIR_OBJS)/,$(basename $(notdir $(SOURCES)))
 #---------------------------------------------------------------------
 # COMPILING RULES
 #---------------------------------------------------------------------
-$(TARGET): makedirs $(OBJECTS)
-	$(LD) $(LDFLAGS) -o ./$(TARGET) $(OBJECTS) $(LIBRARIES)
+include ../shared_library.mk
 
-makedirs:
-	mkdir -p $(DIR_OBJS)/
-
-clean:
-	rm -f $(OBJECTS) ./$(TARGET)
-
-install: $(TARGET)
-    # copy the binaries into the lib directory
-	@$(CHK_DIR_EXISTS) $(INSTALL_ROOT)/lib || $(MKDIR) $(INSTALL_ROOT)/lib
-	-$(CP) "./$(TARGET)" "$(INSTALL_ROOT)/lib/$(TARGET)"
-	-$(SYMLINK) "$(INSTALL_ROOT)/lib/$(TARGET)" "$(INSTALL_ROOT)/lib/$(TARGET1)"
-	-$(SYMLINK) "$(INSTALL_ROOT)/lib/$(TARGET)" "$(INSTALL_ROOT)/lib/$(TARGET2)"
-	-$(SYMLINK) "$(INSTALL_ROOT)/lib/$(TARGET)" "$(INSTALL_ROOT)/lib/$(TARGET3)"
-
+install: install-library
     # copy the headers into the include directory
 	@$(CHK_DIR_EXISTS) $(INSTALL_ROOT)/include/dynamixel_sdk || $(MKDIR) $(INSTALL_ROOT)/include/dynamixel_sdk
 	$(CP_ALL) $(DIR_DXL)/include/dynamixel_sdk/* $(INSTALL_ROOT)/include/dynamixel_sdk
@@ -104,7 +90,7 @@ install: $(TARGET)
 
 	$(LD_CONFIG)
 
-uninstall:
+uninstall: check-abi
 	$(RM) $(INSTALL_ROOT)/lib/$(TARGET)
 	$(RM) $(INSTALL_ROOT)/lib/$(TARGET1)
 	$(RM) $(INSTALL_ROOT)/lib/$(TARGET2)
@@ -115,7 +101,7 @@ uninstall:
 	$(RM_ALL) $(INSTALL_ROOT)/include/dynamixel_easy_sdk/*
 	$(RM_ALL) $(INSTALL_ROOT)/share/dynamixel_sdk/control_table
 
-reinstall: uninstall install
+reinstall: install
 
 
 #---------------------------------------------------------------------

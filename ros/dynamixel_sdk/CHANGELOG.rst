@@ -2,6 +2,17 @@
 Changelog for package dynamixel_sdk
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+5.0.0 (2026-12-16)
+------------------
+* Added ``GroupOptimizedSyncRead`` for C++ group reads, writes and read-after-write operations on supported firmware
+* Require a value for every ID before the first write after each ``configureWrite()``. Later writes reuse the last values
+* Added DYNAMIXEL HUB TCP and UDP bridge support and a UDP configuration service client for C++ on Linux and macOS
+* Added checks for response length and device ID order in Fast Sync Read and Optimized Sync Read
+* Added optional receive diagnostics, bounded packet capture on failure and offline packet tests
+* The bundled Python modules use the ROS package version. The Python API is unchanged from 4.1.0
+* Changed the C++ ``PacketHandler`` interface. Rebuild C++ applications and implement the four new methods in custom packet handlers
+* Contributors: Wonho Yun, Woojin Wie
+
 4.1.0 (2026-09-14)
 ------------------
 * Added custom baud rate support on macOS via IOSSIOSPEED for rates over 230400 bps

@@ -90,6 +90,7 @@ bool PortHandlerArduino::openPort()
 
 void PortHandlerArduino::closePort()
 {
+  resetOptimizedSync();
   setPowerOff();
 }
 
@@ -126,6 +127,7 @@ bool PortHandlerArduino::setBaudRate(const int baudrate)
   if (baudrate_ == -1)
     return false;
 
+  resetOptimizedSync();
   setupPort(baudrate_);
 
   return true;

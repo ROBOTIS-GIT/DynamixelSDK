@@ -770,6 +770,28 @@ int Protocol1PacketHandler::fastSyncReadTx(PortHandler *port, uint16_t start_add
     return COMM_NOT_AVAILABLE;
 }
 
+int Protocol1PacketHandler::optimizedSyncConfigTx(
+  PortHandler *, uint8_t, uint16_t, uint16_t, uint8_t *, uint16_t)
+{
+  return COMM_NOT_AVAILABLE;
+}
+
+int Protocol1PacketHandler::optimizedSyncReadTx(PortHandler *, uint16_t, uint16_t)
+{
+  return COMM_NOT_AVAILABLE;
+}
+
+int Protocol1PacketHandler::optimizedSyncWriteTx(PortHandler *, uint8_t *, uint16_t)
+{
+  return COMM_NOT_AVAILABLE;
+}
+
+int Protocol1PacketHandler::optimizedSyncReadAndWriteTx(
+  PortHandler *, uint8_t *, uint16_t, uint16_t, uint16_t, uint32_t)
+{
+  return COMM_NOT_AVAILABLE;
+}
+
 int Protocol1PacketHandler::fastBulkReadTx(PortHandler *port, uint8_t *param, uint16_t param_length)
 {
     return COMM_NOT_AVAILABLE;
