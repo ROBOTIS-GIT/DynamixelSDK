@@ -192,14 +192,18 @@ class Protocol2PacketHandler(object):
         packet_length_out = packet_length_in
 
         index = PKT_INSTRUCTION
-        for i in range(0, (packet_length_in - 2)):  # except CRC
-            if (packet[i + PKT_INSTRUCTION] == 0xFD) and (packet[i + PKT_INSTRUCTION + 1] == 0xFD) and (
-                    packet[i + PKT_INSTRUCTION - 1] == 0xFF) and (packet[i + PKT_INSTRUCTION - 2] == 0xFF):
-                # FF FF FD FD
-                packet_length_out = packet_length_out - 1
-            else:
-                packet[index] = packet[i + PKT_INSTRUCTION]
-                index += 1
+        end = PKT_INSTRUCTION + packet_length_in - 2  # exclude CRC
+        pos = PKT_INSTRUCTION
+        while pos < end:
+            packet[index] = packet[pos]
+            index += 1
+            pos += 1
+            # Check the decoded prefix before skipping the extra wire byte.
+            if (index >= PKT_INSTRUCTION + 3 and packet[index - 1] == 0xFD and
+                    packet[index - 2] == 0xFF and packet[index - 3] == 0xFF and
+                    pos < end and packet[pos] == 0xFD):
+                pos += 1
+                packet_length_out -= 1
 
         packet[index] = packet[PKT_INSTRUCTION + packet_length_in - 2]
         packet[index + 1] = packet[PKT_INSTRUCTION + packet_length_in - 1]
