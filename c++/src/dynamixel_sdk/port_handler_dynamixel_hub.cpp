@@ -24,6 +24,7 @@
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -70,7 +71,31 @@ static bool splitIpPort(const char *prefix, const char *port_name,
   return true;
 }
 
-static int createConnectedSocket(int type, const std::string &ip, uint16_t port)
+static double nowMs()
+{
+  using namespace std::chrono;
+  return duration<double, std::milli>(steady_clock::now().time_since_epoch()).count();
+}
+
+// A blocking connect can outlive the entire retry window. Spend only the
+// remaining time on each TCP attempt, including after an interrupted poll.
+static bool finishConnect(int fd, double deadline)
+{
+  pollfd pfd{fd, POLLOUT, 0};
+  for (;;) {
+    const int remaining = static_cast<int>(deadline - nowMs());
+    if (remaining <= 0) return false;
+    const int result = poll(&pfd, 1, remaining);
+    if (result < 0 && errno == EINTR) continue;
+    if (result <= 0 || !(pfd.revents & POLLOUT)) return false;
+
+    int error = 0;
+    socklen_t len = sizeof(error);
+    return getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &len) == 0 && error == 0;
+  }
+}
+
+static int createConnectedSocket(int type, const std::string &ip, uint16_t port, double deadline = 0)
 {
   int fd = socket(AF_INET, type, 0);
   if (fd < 0) return -1;
@@ -89,28 +114,25 @@ static int createConnectedSocket(int type, const std::string &ip, uint16_t port)
     close(fd);
     return -1;
   }
-  if (connect(fd, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) < 0) {
+  const int flags = fcntl(fd, F_GETFL, 0);
+  if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
+    close(fd);
+    return -1;
+  }
+  if (connect(fd, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) < 0 &&
+      !(type == SOCK_STREAM && errno == EINPROGRESS && finishConnect(fd, deadline))) {
     close(fd);
     return -1;
   }
   return fd;
 }
 
-static void setNonblocking(int fd)
+// Both recv and timestamped recvmsg use the same nonblocking error contract.
+static int receiveResult(ssize_t n)
 {
-  int flags = fcntl(fd, F_GETFL, 0);
-  if (flags >= 0) {
-    fcntl(fd, F_SETFL, flags | O_NONBLOCK);
-  }
-}
-
-static ssize_t recvNonblocking(int fd, uint8_t *packet, size_t length)
-{
-  ssize_t n = recv(fd, packet, length, MSG_DONTWAIT);
-  if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) {
+  if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))
     return 0;
-  }
-  return n;
+  return static_cast<int>(n);
 }
 
 static ssize_t sendNoSigpipe(int fd, const uint8_t *packet, size_t length)
@@ -130,12 +152,6 @@ static void closeTcpAbortive(int fd)
   (void)setsockopt(fd, SOL_SOCKET, SO_LINGER, &linger_opt, sizeof(linger_opt));
   (void)shutdown(fd, SHUT_RDWR);
   (void)close(fd);
-}
-
-static double nowMs()
-{
-  using namespace std::chrono;
-  return duration<double, std::milli>(steady_clock::now().time_since_epoch()).count();
 }
 
 PortHandlerDynamixelHubService::PortHandlerDynamixelHubService(const char *port_name)
@@ -181,7 +197,6 @@ bool PortHandlerDynamixelHubService::openPort()
     return false;
   }
 
-  setNonblocking(socket_fd_);
   clearPort();
   return true;
 }
@@ -193,6 +208,7 @@ void PortHandlerDynamixelHubService::closePort()
     close(socket_fd_);
     socket_fd_ = -1;
   }
+  recv_len_ = recv_pos_ = 0;
 }
 
 void PortHandlerDynamixelHubService::clearPort()
@@ -230,19 +246,16 @@ int PortHandlerDynamixelHubService::getBaudRate()
   return baudrate_;
 }
 
-bool PortHandlerDynamixelHubService::fillRecvBuffer()
+int PortHandlerDynamixelHubService::fillRecvBuffer()
 {
-  if (socket_fd_ < 0 || recv_pos_ < recv_len_) {
-    return recv_pos_ < recv_len_;
-  }
+  if (socket_fd_ < 0) return 0;
+  if (recv_pos_ < recv_len_) return recv_len_ - recv_pos_;
 
-  ssize_t n = recvNonblocking(socket_fd_, recv_buf_, sizeof(recv_buf_));
-  if (n <= 0) {
-    return false;
-  }
-  recv_len_ = static_cast<int>(n);
+  const int n = receiveResult(recv(socket_fd_, recv_buf_, sizeof(recv_buf_), MSG_DONTWAIT));
+  if (n <= 0) return n;
+  recv_len_ = n;
   recv_pos_ = 0;
-  return true;
+  return n;
 }
 
 int PortHandlerDynamixelHubService::getBytesAvailable()
@@ -254,9 +267,8 @@ int PortHandlerDynamixelHubService::getBytesAvailable()
 int PortHandlerDynamixelHubService::readPort(uint8_t *packet, int length)
 {
   if (packet == NULL || length <= 0) return 0;
-  if (!fillRecvBuffer()) return 0;
-
-  int avail = recv_len_ - recv_pos_;
+  const int avail = fillRecvBuffer();
+  if (avail <= 0) return avail;
   if (length > avail) length = avail;
   memcpy(packet, &recv_buf_[recv_pos_], static_cast<size_t>(length));
   recv_pos_ += length;
@@ -352,10 +364,11 @@ bool PortHandlerDynamixelHubBridge::openPort()
   if (transport_ == TRANSPORT_TCP) {
     double deadline = nowMs() + DYNAMIXEL_HUB_BRIDGE_CONNECT_RETRY_MS;
     do {
-      socket_fd_ = createConnectedSocket(SOCK_STREAM, target_ip_, target_port_);
+      socket_fd_ = createConnectedSocket(SOCK_STREAM, target_ip_, target_port_, deadline);
       if (socket_fd_ >= 0) {
         break;
       }
+      if (nowMs() + 1.0 >= deadline) break;
       usleep(1000);
     } while (nowMs() < deadline);
   } else {
@@ -369,7 +382,6 @@ bool PortHandlerDynamixelHubBridge::openPort()
     int one = 1;
     setsockopt(socket_fd_, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
   }
-  setNonblocking(socket_fd_);
   clearPort();
   return true;
 }
@@ -555,8 +567,8 @@ int PortHandlerDynamixelHubBridge::readPort(uint8_t *packet, int length)
 {
   if (socket_fd_ < 0 || packet == NULL || length <= 0) return -1;
   if (transport_ == TRANSPORT_UDP) {
-    if (!fillUdpRecvBuffer()) return 0;
-    int avail = recv_len_ - recv_pos_;
+    const int avail = fillUdpRecvBuffer();
+    if (avail <= 0) return avail;
     if (length > avail) length = avail;
     memcpy(packet, &recv_buf_[recv_pos_], static_cast<size_t>(length));
     last_read_stamp_ns_ = datagram_stamp_ns_;
@@ -567,8 +579,10 @@ int PortHandlerDynamixelHubBridge::readPort(uint8_t *packet, int length)
     }
     return length;
   }
-  ssize_t n = recvNonblocking(socket_fd_, packet, static_cast<size_t>(length));
-  return (n >= 0) ? static_cast<int>(n) : -1;
+  const ssize_t n = recv(socket_fd_, packet, static_cast<size_t>(length), MSG_DONTWAIT);
+  // A zero-length stream read is EOF. EAGAIN still means no bytes yet.
+  if (n == 0) return -1;
+  return receiveResult(n);
 }
 
 int PortHandlerDynamixelHubBridge::writePort(uint8_t *packet, int length)
@@ -613,11 +627,9 @@ double PortHandlerDynamixelHubBridge::getCurrentTimeMs() const
   return nowMs();
 }
 
-bool PortHandlerDynamixelHubBridge::fillUdpRecvBuffer()
+int PortHandlerDynamixelHubBridge::fillUdpRecvBuffer()
 {
-  if (socket_fd_ < 0 || transport_ != TRANSPORT_UDP || recv_pos_ < recv_len_) {
-    return recv_pos_ < recv_len_;
-  }
+  if (recv_pos_ < recv_len_) return recv_len_ - recv_pos_;
 
   ssize_t n;
   datagram_stamp_ns_ = 0;
@@ -645,14 +657,12 @@ bool PortHandlerDynamixelHubBridge::fillUdpRecvBuffer()
   } else
 #endif
   {
-    n = recvNonblocking(socket_fd_, recv_buf_, sizeof(recv_buf_));
+    n = recv(socket_fd_, recv_buf_, sizeof(recv_buf_), MSG_DONTWAIT);
   }
-  if (n <= 0) {
-    return false;
-  }
+  if (n <= 0) return receiveResult(n);
   recv_len_ = static_cast<int>(n);
   recv_pos_ = 0;
-  return true;
+  return recv_len_;
 }
 
 void PortHandlerDynamixelHubBridge::setPacketTimeout(uint16_t packet_length)

@@ -59,7 +59,7 @@ class WINDECLSPEC PortHandlerDynamixelHubService : public PortHandler
 
  private:
   bool parsePortName(const char *port_name);
-  bool fillRecvBuffer();
+  int fillRecvBuffer();
   double getCurrentTimeMs() const;
 
   int socket_fd_;
@@ -123,7 +123,7 @@ class WINDECLSPEC PortHandlerDynamixelHubBridge : public PortHandler
   bool ensureRemoteBaudRate(uint8_t service_id, int baudrate);
   bool readChannelSetting(PortHandlerDynamixelHubService &service, uint8_t service_id,
                           uint8_t *channel, uint8_t *baud_index) const;
-  bool fillUdpRecvBuffer();
+  int fillUdpRecvBuffer();
   double getCurrentTimeMs() const;
 
   int socket_fd_;
