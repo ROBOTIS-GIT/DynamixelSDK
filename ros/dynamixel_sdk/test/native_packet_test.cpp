@@ -123,6 +123,56 @@ void testStatusBuffer()
     port.sent.size() == 2 && !port.is_using_, "ACTION and broadcast writes need no status buffer");
 }
 
+void testReplySlots()
+{
+  using namespace dynamixel;
+  MemoryPort port;
+  GroupOptimizedSyncRead group(&port, Protocol2PacketHandler::getInstance());
+  uint8_t ids[] = {MAX_ID, 0, 17};
+  port.ack_ids = {MAX_ID, 0, 17};
+  check(group.configureRead(ids, 3, 65534, 2) == COMM_SUCCESS &&
+    group.configureWrite(ids, 3, 600, 1) == COMM_SUCCESS, "sparse IDs and last two addresses");
+  for (uint8_t id : ids)
+    check(group.addParam(id, &id), "map ID to write slot");
+  check(group.txReadAfterWrite(0) == COMM_SUCCESS && port.sent.back()[9] == MAX_ID &&
+    port.sent.back()[10] == 0 && port.sent.back()[11] == 17, "writes follow configured order");
+
+  // Different errors and payloads ensure each lookup uses the correct stride.
+  port.rx = {0xff, 0xff, 0xfd, 0, BROADCAST_ID, 19, 0, INST_STATUS};
+  for (uint8_t id : ids) {
+    port.rx.insert(port.rx.end(), {static_cast<uint8_t>(id == 17 ? 0x80 : 0), id, id, 0x12});
+    const uint16_t crc = crc16(port.rx.data(), port.rx.size());
+    port.rx.push_back(DXL_LOBYTE(crc));
+    port.rx.push_back(DXL_HIBYTE(crc));
+  }
+  check(group.rxPacket() == COMM_SUCCESS, "valid sparse group");
+  uint8_t error = 0;
+  for (uint8_t id : ids) {
+    check(group.getData(id, 65534, 2) == 0x1200u + id && group.getData(id, 65535, 1) == 0x12 &&
+      group.getError(id, &error) && error == (id == 17 ? 0x80 : 0), "slot-specific data and errors");
+  }
+  check(!group.isAvailable(17, 65535, 2) && !group.isAvailable(255, 65534, 1) &&
+    !group.getError(255, &error) && group.getData(19, 65534, 1) == 0, "invalid ID or offset");
+  check(group.txWrite() == COMM_SUCCESS && group.getData(17, 65534, 2) == 0x1211,
+    "a write-only command preserves the current sample");
+  port.ack_error = 3;
+  check(group.configureWrite(ids, 3, 610, 2) == COMM_DEVICE_REJECTED &&
+    group.getError(17, &error) && error == 3 && !group.isAvailable(17, 65534, 2),
+    "configuration error has no data and uses its own slot width");
+  port.ack_ids = {17};
+  port.ack_error = 0;
+  check(group.configureRead(ids + 2, 1, 700, 2) == COMM_SUCCESS &&
+    !group.getError(MAX_ID, &error) && group.getError(17, &error) && error == 0,
+    "reconfiguration discards the old ID mapping");
+  port.response(true);
+  check(group.rxPacket() == COMM_SUCCESS && group.getData(17, 700, 2) == 0x1234,
+    "new layout");
+  port.response(true);
+  port.rx.back() ^= 1;
+  check(group.rxPacket() == COMM_RX_CORRUPT && !group.getError(17, &error) &&
+    group.getData(17, 700, 2) == 0, "stale reply hidden on CRC error");
+}
+
 void testPendingReply()
 {
   MemoryPort port;
@@ -411,6 +461,7 @@ int main()
     testStatusBuffer();
     testWriteInitialization();
     testPendingReply();
+    testReplySlots();
     testOptimizedPortOwnership();
     testConcurrentConfiguration();
     testSlowOptimizedPort();

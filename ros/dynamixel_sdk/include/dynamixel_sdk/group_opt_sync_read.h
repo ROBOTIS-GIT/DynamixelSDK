@@ -22,10 +22,9 @@
 #ifndef DYNAMIXEL_SDK_INCLUDE_DYNAMIXEL_SDK_GROUPOPTIMIZEDSYNCREAD_H
 #define DYNAMIXEL_SDK_INCLUDE_DYNAMIXEL_SDK_GROUPOPTIMIZEDSYNCREAD_H
 
+#include <array>
 #include <bitset>
-#include <map>
 #include <memory>
-#include <vector>
 #include "group_handler.h"
 
 namespace dynamixel
@@ -37,19 +36,22 @@ namespace dynamixel
 /// order for all Optimized Sync operations, including write-only requests.
 /// Finish pending replies before clearing or destroying the group. Closing the
 /// port invalidates the configuration. Serialize transport changes, other I/O
-/// and changes to a group's parameters with its requests.
+/// and changes to a group's parameters with its requests. On OpenRB-150
+/// call the SDK from the main loop only, never from an interrupt.
 ////////////////////////////////////////////////////////////////////////////////
 class WINDECLSPEC GroupOptimizedSyncRead : public GroupHandler
 {
 private:
   class Access;
   std::shared_ptr<PortHandler::OptimizedSyncOwner> owner_;
-  uint16_t                                read_start_address_;
-  uint16_t                                read_data_length_;
-  std::map<uint8_t, std::vector<uint8_t>> read_data_;
-  std::map<uint8_t, uint8_t>              error_;
-  bool                                    last_result_;
-  bool                                    errors_valid_;
+  uint16_t read_start_address_;
+  uint16_t read_data_length_;
+
+  // A validated combined frame is the snapshot. Slot order is fixed until
+  // the next configuration. UINT8_MAX denotes an ID outside this group.
+  enum class Reply { None, Configuration, Data };
+  Reply reply_ = Reply::None;
+  std::array<uint8_t, UINT8_MAX + 1> slot_by_id_;
 
   uint16_t write_data_length_;
   bool     write_configured_;
@@ -59,7 +61,15 @@ private:
   static constexpr uint16_t OPTIMIZED_RXPACKET_MAX_LEN = 1024;
   uint8_t rxpacket_[OPTIMIZED_RXPACKET_MAX_LEN]{};
 
-  int  rxPacket(uint16_t data_length, bool store_data);
+  bool configured() const { return owner_ && owner_->valid; }
+  bool hasData(uint8_t id, uint16_t address, uint16_t length) const
+  {
+    return reply_ == Reply::Data && configured() && slot_by_id_[id] != UINT8_MAX &&
+           address >= read_start_address_ &&
+           static_cast<uint32_t>(address) + length <=
+           static_cast<uint32_t>(read_start_address_) + read_data_length_;
+  }
+  int receiveSlots(Reply kind);
 
 public:
   GroupOptimizedSyncRead(PortHandler *port, PacketHandler *ph);

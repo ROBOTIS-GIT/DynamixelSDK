@@ -30,7 +30,6 @@
 #include "../../include/dynamixel_sdk/group_opt_sync_read.h"
 #endif
 
-const int PKT_ID           = 4;
 const int PKT_PARAMETER0   = 8;
 
 using namespace dynamixel;
@@ -75,23 +74,22 @@ GroupOptimizedSyncRead::GroupOptimizedSyncRead(PortHandler *port, PacketHandler 
   : GroupHandler(port, ph),
     read_start_address_(0),
     read_data_length_(0),
-    last_result_(false),
-    errors_valid_(false),
     write_data_length_(0),
     write_configured_(false)
 {
+  slot_by_id_.fill(UINT8_MAX);
 }
 
 bool GroupOptimizedSyncRead::addParam(uint8_t id, uint8_t *data)
 {
-  if (!write_configured_ || !owner_ || !owner_->valid || data == nullptr)
+  if (!write_configured_ || !configured() || data == nullptr)
     return false;
 
-  const auto slot = std::find(id_list_.begin(), id_list_.end(), id);
-  if (slot == id_list_.end())
+  const uint8_t slot = slot_by_id_[id];
+  if (slot == UINT8_MAX)
     return false;
 
-  const size_t offset = static_cast<size_t>(slot - id_list_.begin()) * write_data_length_;
+  const size_t offset = static_cast<size_t>(slot) * write_data_length_;
   std::copy_n(data, write_data_length_, write_data_.get() + offset);
   pending_write_ids_.reset(id);
   return true;
@@ -104,11 +102,7 @@ bool GroupOptimizedSyncRead::changeParam(uint8_t id, uint8_t *data)
 
 void GroupOptimizedSyncRead::removeParam(uint8_t id)
 {
-  if (!owner_)
-    return;
-
-  auto it = std::find(id_list_.begin(), id_list_.end(), id);
-  if (it == id_list_.end())
+  if (!owner_ || slot_by_id_[id] == UINT8_MAX)
     return;
 
   // Every device stores the complete ordered slot list.
@@ -119,12 +113,10 @@ void GroupOptimizedSyncRead::clearParam()
 {
   owner_.reset();
   id_list_.clear();
-  read_data_.clear();
-  error_.clear();
+  slot_by_id_.fill(UINT8_MAX);
   write_data_.reset();
 
-  errors_valid_     = false;
-  last_result_      = false;
+  reply_ = Reply::None;
   write_configured_ = false;
   pending_write_ids_.reset();
 }
@@ -134,45 +126,38 @@ int GroupOptimizedSyncRead::rxPacket()
   Access access(*this);
   if (!access.configured())
     return COMM_NOT_AVAILABLE;
-  return rxPacket(read_data_length_, true);
+  return receiveSlots(Reply::Data);
 }
 
-int GroupOptimizedSyncRead::rxPacket(uint16_t data_length, bool store_data)
+int GroupOptimizedSyncRead::receiveSlots(Reply kind)
 {
-  last_result_ = false;
-  errors_valid_ = false;
-  if (id_list_.empty())
-    return COMM_NOT_AVAILABLE;
-
+  reply_ = Reply::None;
   for (;;)
   {
     const int result = ph_->rxPacket(port_, rxpacket_, true);
     if (result != COMM_SUCCESS)
       return result;
-    if (rxpacket_[PKT_ID] == BROADCAST_ID)
+    if (rxpacket_[4] == BROADCAST_ID)
       break;
     if (port_->isPacketTimeout())
       return COMM_RX_TIMEOUT;
   }
 
-  const size_t stride = 4u + data_length;
-  if (!optimized_sync::matchesSlots(rxpacket_, id_list_, data_length))
+  const uint16_t length = kind == Reply::Data ? read_data_length_ : 0;
+  if (!optimized_sync::matchesSlots(rxpacket_, id_list_, length))
     return COMM_RX_CORRUPT;
 
-  bool rejected = false;
-  const uint8_t *slot = rxpacket_ + PKT_PARAMETER0;
-  for (uint8_t id : id_list_)
+  // Keep valid error bytes available even if a device rejected the configuration.
+  reply_ = kind;
+  if (kind == Reply::Configuration)
   {
-    error_[id] = slot[0];
-    if (store_data)
-      std::copy_n(slot + 2, data_length, read_data_[id].begin());
-    else if ((slot[0] & 0x7f) != 0)  // Hardware Alert alone does not reject an instruction.
-      rejected = true;
-    slot += stride;
+    for (size_t i = 0; i < id_list_.size(); ++i)
+    {
+      if (rxpacket_[PKT_PARAMETER0 + 4 * i] & 0x7f)
+        return COMM_DEVICE_REJECTED;  // Hardware Alert alone is allowed.
+    }
   }
-  errors_valid_ = true;
-  last_result_ = store_data;
-  return rejected ? COMM_DEVICE_REJECTED : COMM_SUCCESS;
+  return COMM_SUCCESS;
 }
 
 int GroupOptimizedSyncRead::configureRead(uint8_t *id_list, uint16_t id_count,
@@ -186,16 +171,13 @@ int GroupOptimizedSyncRead::configureRead(uint8_t *id_list, uint16_t id_count,
       static_cast<uint32_t>(start_address) + data_length > 0x10000u)
     return COMM_TX_ERROR;
 
-  for (uint16_t i = 0; i < id_count; i++)
+  std::bitset<MAX_ID + 1> seen;
+  for (uint16_t i = 0; i < id_count; ++i)
   {
-    if (id_list[i] > MAX_ID || id_list[i] == BROADCAST_ID)
+    const uint8_t id = id_list[i];
+    if (id > MAX_ID || seen[id])
       return COMM_NOT_AVAILABLE;
-
-    for (uint16_t j = 0; j < i; j++)
-    {
-      if (id_list[i] == id_list[j])
-        return COMM_NOT_AVAILABLE;
-    }
+    seen[id] = true;
   }
 
   Access access(*this);
@@ -207,13 +189,9 @@ int GroupOptimizedSyncRead::configureRead(uint8_t *id_list, uint16_t id_count,
   read_start_address_ = start_address;
   read_data_length_   = data_length;
 
-  for (uint16_t i = 0; i < id_count; i++)
-  {
-    uint8_t id = id_list[i];
-    id_list_.push_back(id);
-    read_data_[id]  = std::vector<uint8_t>(read_data_length_, 0);
-    error_[id]      = 0;
-  }
+  id_list_.assign(id_list, id_list + id_count);
+  for (uint16_t i = 0; i < id_count; ++i)
+    slot_by_id_[id_list[i]] = static_cast<uint8_t>(i);
 
   auto owner = std::make_shared<PortHandler::OptimizedSyncOwner>();
   port_->optimized_sync_owner_ = owner;
@@ -224,7 +202,7 @@ int GroupOptimizedSyncRead::configureRead(uint8_t *id_list, uint16_t id_count,
   if (result != COMM_SUCCESS)
     return result;
 
-  result = rxPacket(0, false);
+  result = receiveSlots(Reply::Configuration);
   if (result != COMM_SUCCESS)
     return result;
 
@@ -260,8 +238,7 @@ int GroupOptimizedSyncRead::configureWrite(uint8_t *id_list, uint16_t id_count,
 
   // Once a configuration packet goes out, a missing ACK leaves device state unknown.
   write_configured_ = false;
-  errors_valid_ = false;
-  last_result_ = false;
+  reply_ = Reply::None;
   write_data_length_ = data_length;
 
   write_data_ = std::unique_ptr<uint8_t[]>(new uint8_t[payload_length]());
@@ -274,7 +251,7 @@ int GroupOptimizedSyncRead::configureWrite(uint8_t *id_list, uint16_t id_count,
   if (result != COMM_SUCCESS)
     return result;
 
-  result = rxPacket(0, false);
+  result = receiveSlots(Reply::Configuration);
   if (result != COMM_SUCCESS)
     return result;
 
@@ -288,13 +265,12 @@ int GroupOptimizedSyncRead::txRxRead()
   if (!access.configured())
     return COMM_NOT_AVAILABLE;
 
-  last_result_ = false;
-  errors_valid_ = false;
+  reply_ = Reply::None;
   int result = ph_->optimizedSyncReadTx(port_, read_data_length_, (uint16_t)id_list_.size());
   if (result != COMM_SUCCESS)
     return result;
 
-  return rxPacket(read_data_length_, true);
+  return receiveSlots(Reply::Data);
 }
 
 int GroupOptimizedSyncRead::txWrite()
@@ -314,8 +290,7 @@ int GroupOptimizedSyncRead::txReadAfterWrite(uint32_t tRD_usec)
   if (!access.configured() || !write_configured_ || pending_write_ids_.any())
     return COMM_NOT_AVAILABLE;
 
-  last_result_ = false;
-  errors_valid_ = false;
+  reply_ = Reply::None;
   const auto count = static_cast<uint16_t>(id_list_.size());
   const auto length = static_cast<uint16_t>(count * write_data_length_);
   access.authorize(OPTIMIZED_SYNC_READ_AND_WRITE);
@@ -325,36 +300,28 @@ int GroupOptimizedSyncRead::txReadAfterWrite(uint32_t tRD_usec)
 
 bool GroupOptimizedSyncRead::isAvailable(uint8_t id, uint16_t address, uint16_t data_length)
 {
-  return owner_ && owner_->valid && last_result_ && read_data_.count(id) != 0 &&
-         address >= read_start_address_ &&
-         static_cast<uint32_t>(address) + data_length <=
-         static_cast<uint32_t>(read_start_address_) + read_data_length_;
+  return hasData(id, address, data_length);
 }
 
 uint32_t GroupOptimizedSyncRead::getData(uint8_t id, uint16_t address, uint16_t data_length)
 {
-  if (!isAvailable(id, address, data_length))
+  if (data_length > 4 || !hasData(id, address, data_length))
     return 0;
 
-  if (data_length > 4)
-    return 0;
-
-  uint16_t offset = address - read_start_address_;
-  const std::vector<uint8_t> &data = read_data_[id];
-
+  const size_t offset = slot_by_id_[id] * (4u + read_data_length_) + (address - read_start_address_);
+  const uint8_t *data = rxpacket_ + PKT_PARAMETER0 + offset + 2;  // Skip error and ID.
   uint32_t result = 0;
-  for (uint16_t s = 0; s < data_length; s++)
-    result += (uint32_t)data[offset + s] << (8 * s);
-
+  for (uint16_t i = 0; i < data_length; ++i)
+    result |= static_cast<uint32_t>(data[i]) << (8 * i);
   return result;
 }
 
 bool GroupOptimizedSyncRead::getError(uint8_t id, uint8_t *error)
 {
-  if ((owner_ && !owner_->valid) || !errors_valid_ ||
-      ph_->getProtocolVersion() == 1.0 || error == nullptr || error_.find(id) == error_.end())
+  if (reply_ == Reply::None || !error || (owner_ && !owner_->valid) || slot_by_id_[id] == UINT8_MAX)
     return false;
 
-  *error = error_[id];
+  const size_t stride = 4u + (reply_ == Reply::Data ? read_data_length_ : 0);
+  *error = rxpacket_[PKT_PARAMETER0 + slot_by_id_[id] * stride];
   return true;
 }
