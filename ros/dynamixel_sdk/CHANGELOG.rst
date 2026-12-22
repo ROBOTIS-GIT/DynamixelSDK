@@ -7,10 +7,11 @@ Changelog for package dynamixel_sdk
 * Added ``GroupOptimizedSyncRead`` for C++ group reads, writes and read-after-write operations on supported firmware
 * Require a value for every ID before the first write after each ``configureWrite()``. Later writes reuse the last values
 * Added DYNAMIXEL HUB TCP and UDP bridge support and a UDP configuration service client for C++ on Linux and macOS
-* Added checks for response length and device ID order in Fast Sync Read and Optimized Sync Read
-* Added optional receive diagnostics, bounded packet capture on failure and offline packet tests
+* Validate Optimized Sync response length and device ID order
+* Added bounded receive failure capture and offline packet tests
 * The bundled Python modules use the ROS package version. The Python API is unchanged from 4.1.0
-* Changed the C++ ``PacketHandler`` interface. Rebuild C++ applications and implement the four new methods in custom packet handlers
+* Rebuild C++ applications and plugins together for ABI 3. Custom packet handlers can omit unsupported Optimized Sync methods
+* ``PortHandler::is_using_`` is now atomic. Read its value instead of retaining a bool pointer or reference
 * Contributors: Wonho Yun, Woojin Wie
 
 4.1.0 (2026-09-14)

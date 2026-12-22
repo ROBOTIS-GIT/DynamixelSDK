@@ -4,9 +4,10 @@
 ------------------
 * Added GroupOptimizedSyncRead for C++ reads, writes and read-after-write operations on supported firmware
 * Added DYNAMIXEL HUB support over TCP and UDP in C++ on Linux and macOS
-* Added response length and ID order checks for Fast Sync Read and Optimized Sync Read
+* Validate Optimized Sync response length and device ID order
 * Added packet capture for diagnosing communication failures
-* Rebuild C++ clients for ABI 3. Custom PacketHandler subclasses must implement the new Optimized Sync methods
+* Rebuild C++ clients and plugins together for ABI 3. Custom packet handlers that do not implement Optimized Sync return COMM_NOT_AVAILABLE
+* PortHandler::is_using_ is now atomic. Read its value instead of retaining a bool pointer or reference
 * ROS 2 packages include the new C++ APIs and retain the 4.1.0 Python API
 * The standalone C and Python SDKs remain at 4.1.0
 * Contributors: Wonho Yun, Woojin Wie
