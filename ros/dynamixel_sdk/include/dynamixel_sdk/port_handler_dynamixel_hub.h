@@ -118,11 +118,17 @@ class WINDECLSPEC PortHandlerDynamixelHubBridge : public PortHandler
     TRANSPORT_UDP = 1
   };
 
+  struct ChannelSetting
+  {
+    uint8_t channel;
+    uint8_t baud_index;
+  };
+
   bool parsePortName(const char *port_name);
   void applyLocalBaudRate(int baudrate);
   bool ensureRemoteBaudRate(uint8_t service_id, int baudrate);
   bool readChannelSetting(PortHandlerDynamixelHubService &service, uint8_t service_id,
-                          uint8_t *channel, uint8_t *baud_index) const;
+                          ChannelSetting &setting) const;
   int fillUdpRecvBuffer();
   double getCurrentTimeMs() const;
 

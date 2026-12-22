@@ -40,7 +40,9 @@
 #define DYNAMIXEL_HUB_DEFAULT_SERVICE_ID 200
 #define DYNAMIXEL_HUB_SERVICE_TIMEOUT_MARGIN_MS 10.0
 #define DYNAMIXEL_HUB_BRIDGE_TIMEOUT_MARGIN_MS  10.0
-#define DYNAMIXEL_HUB_BRIDGE_CONNECT_RETRY_MS   1000.0
+
+using ConnectClock = std::chrono::steady_clock;
+static constexpr auto kConnectRetry = std::chrono::milliseconds(1000);
 
 using namespace dynamixel;
 
@@ -79,13 +81,13 @@ static double nowMs()
 
 // A blocking connect can outlive the entire retry window. Spend only the
 // remaining time on each TCP attempt, including after an interrupted poll.
-static bool finishConnect(int fd, double deadline)
+static bool finishConnect(int fd, ConnectClock::time_point deadline)
 {
   pollfd pfd{fd, POLLOUT, 0};
   for (;;) {
-    const int remaining = static_cast<int>(deadline - nowMs());
-    if (remaining <= 0) return false;
-    const int result = poll(&pfd, 1, remaining);
+    const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - ConnectClock::now());
+    if (remaining.count() <= 0) return false;
+    const int result = poll(&pfd, 1, static_cast<int>(remaining.count()));
     if (result < 0 && errno == EINTR) continue;
     if (result <= 0 || !(pfd.revents & POLLOUT)) return false;
 
@@ -95,7 +97,8 @@ static bool finishConnect(int fd, double deadline)
   }
 }
 
-static int createConnectedSocket(int type, const std::string &ip, uint16_t port, double deadline = 0)
+static int createConnectedSocket(int type, const std::string &ip, uint16_t port,
+                                 ConnectClock::time_point deadline = {})
 {
   int fd = socket(AF_INET, type, 0);
   if (fd < 0) return -1;
@@ -362,15 +365,15 @@ bool PortHandlerDynamixelHubBridge::openPort()
   }
 
   if (transport_ == TRANSPORT_TCP) {
-    double deadline = nowMs() + DYNAMIXEL_HUB_BRIDGE_CONNECT_RETRY_MS;
+    const auto deadline = ConnectClock::now() + kConnectRetry;
     do {
       socket_fd_ = createConnectedSocket(SOCK_STREAM, target_ip_, target_port_, deadline);
       if (socket_fd_ >= 0) {
         break;
       }
-      if (nowMs() + 1.0 >= deadline) break;
+      if (ConnectClock::now() + std::chrono::milliseconds(1) >= deadline) break;
       usleep(1000);
-    } while (nowMs() < deadline);
+    } while (ConnectClock::now() < deadline);
   } else {
     socket_fd_ = createConnectedSocket(SOCK_DGRAM, target_ip_, target_port_);
   }
@@ -456,7 +459,7 @@ void PortHandlerDynamixelHubBridge::applyLocalBaudRate(int baudrate)
 }
 
 bool PortHandlerDynamixelHubBridge::readChannelSetting(
-  PortHandlerDynamixelHubService &service, uint8_t service_id, uint8_t *channel, uint8_t *baud_index) const
+  PortHandlerDynamixelHubService &service, uint8_t service_id, ChannelSetting &setting) const
 {
   uint8_t config[26];
   uint8_t error = 0;
@@ -472,8 +475,7 @@ bool PortHandlerDynamixelHubBridge::readChannelSetting(
     match = i + 1;
   }
   if (match == 0 || config[20 + match - 1] >= baud_count) return false;
-  *channel = match;
-  *baud_index = config[20 + match - 1];
+  setting = {match, config[20 + match - 1]};
   return true;
 }
 
@@ -482,10 +484,10 @@ bool PortHandlerDynamixelHubBridge::readRemoteBaudRate(uint8_t service_id, int *
   if (socket_fd_ < 0 || service_id > MAX_ID || !baudrate) return false;
   const std::string name = dynamixel_hub::kServicePrefix + target_ip_ + ":" + std::to_string(DYNAMIXEL_HUB_SERVICE_PORT);
   PortHandlerDynamixelHubService service(name.c_str());
-  uint8_t channel, index;
-  if (!service.openPort() || !readChannelSetting(service, service_id, &channel, &index))
+  ChannelSetting setting{};
+  if (!service.openPort() || !readChannelSetting(service, service_id, setting))
     return false;
-  *baudrate = channel_baudrates[index];
+  *baudrate = channel_baudrates[setting.baud_index];
   return true;
 }
 
@@ -503,23 +505,23 @@ bool PortHandlerDynamixelHubBridge::ensureRemoteBaudRate(uint8_t service_id, int
   if (socket_fd_ < 0 || wanted < 0) return false;
   const std::string name = dynamixel_hub::kServicePrefix + target_ip_ + ":" + std::to_string(DYNAMIXEL_HUB_SERVICE_PORT);
   PortHandlerDynamixelHubService service(name.c_str());
-  uint8_t channel, current;
-  if (!service.openPort() || !readChannelSetting(service, service_id, &channel, &current))
+  ChannelSetting setting{};
+  if (!service.openPort() || !readChannelSetting(service, service_id, setting))
     return false;
-  if (current != wanted) {
+  if (setting.baud_index != wanted) {
     // Once the write leaves this host the old slot order is unsafe, even
     // when the new baud rate cannot be confirmed.
     resetOptimizedSync();
     uint8_t error = 0;
     PacketHandler *ph = PacketHandler::getPacketHandler(2.0);
-    uint8_t verified_channel;
-    if (ph->write1ByteTxRx(&service, service_id, 54 + channel - 1, wanted, &error) != COMM_SUCCESS ||
-        error != 0 || !readChannelSetting(service, service_id, &verified_channel, &current) ||
-        verified_channel != channel || current != wanted) return false;
+    ChannelSetting verified{};
+    if (ph->write1ByteTxRx(&service, service_id, 54 + setting.channel - 1, wanted, &error) != COMM_SUCCESS ||
+        error != 0 || !readChannelSetting(service, service_id, verified) ||
+        verified.channel != setting.channel || verified.baud_index != wanted) return false;
   }
   // Channel 6 exposes both the configured baud (59) and the UART state
   // (60 applied, 61 pending). A matching setting alone can precede apply.
-  if (channel != 6) return true;
+  if (setting.channel != 6) return true;
   PacketHandler *ph = PacketHandler::getPacketHandler(2.0);
   for (unsigned attempt = 0; attempt < 3; ++attempt) {
     uint8_t state[3], error = 0;

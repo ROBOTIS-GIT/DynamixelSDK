@@ -16,6 +16,7 @@
 
 /* Author: zerom, Ryu Woon Jung (Leon) */
 
+#include <memory>
 #include <string.h>
 
 #if defined(__linux__)
@@ -43,11 +44,13 @@ PortHandler *PortHandler::getPortHandler(const char *port_name)
   const auto starts_with = [port_name](const char *prefix) {
     return strncmp(port_name, prefix, strlen(prefix)) == 0;
   };
+  // Ownership passes to the caller through the existing raw-pointer API.
+  using Port = std::unique_ptr<PortHandler>;
   if (starts_with(dynamixel_hub::kServicePrefix))
-    return new PortHandlerDynamixelHubService(port_name);
+    return Port(new PortHandlerDynamixelHubService(port_name)).release();
   if (starts_with(dynamixel_hub::kDefaultPrefix) || starts_with(dynamixel_hub::kTcpPrefix) ||
       starts_with(dynamixel_hub::kUdpPrefix))
-    return new PortHandlerDynamixelHubBridge(port_name);
+    return Port(new PortHandlerDynamixelHubBridge(port_name)).release();
 #endif
 
 #if defined(__linux__)
