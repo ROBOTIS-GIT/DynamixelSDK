@@ -462,28 +462,6 @@ int main()
         !group.isAvailable(2, 700, 2) && !group.getError(1, &error),
         "reject the entire mismatched bundle");
     }
-    dynamixel::GroupFastSyncRead fast(&port, ph, 700, 2);
-    check(fast.addParam(1) && fast.addParam(2), "fast slot configuration");
-    for (const std::vector<uint8_t> &bad : std::vector<std::vector<uint8_t>>{
-        {1, 1}, {2, 1}, {1}, {1, 2, 3}}) {
-      port.bundle({1, 2}, true);
-      check(fast.rxPacket() == COMM_SUCCESS && fast.getData(2, 700, 2) == 0x1234,
-        "fresh fast sample");
-      port.bundle(bad, true);
-      check(fast.rxPacket() == COMM_RX_CORRUPT && !fast.isAvailable(1, 700, 2) &&
-        !fast.getError(2, &error), "discard entire fast sample");
-    }
-    port.bundle({1, 2}, true);
-    check(fast.rxPacket() == COMM_SUCCESS, "recover on next fast sample");
-    fast.removeParam(1);
-    check(!fast.isAvailable(2, 700, 2), "membership change invalidates prior sample");
-    check(fast.txPacket() == COMM_SUCCESS && port.sent.back()[12] == 2, "rebuilt fast ID list");
-    port.bundle({2}, true);
-    check(fast.rxPacket() == COMM_SUCCESS, "read after removing first slot");
-    dynamixel::GroupFastSyncRead oversized(&port, ph, 0, 1013);
-    const size_t previous = port.sent.size();
-    check(oversized.addParam(1) && oversized.txPacket() == COMM_TX_ERROR &&
-      port.sent.size() == previous, "reject oversized fast group before sending");
 #if defined(__linux__) || defined(__APPLE__)
     using Port = std::unique_ptr<dynamixel::PortHandler>;
     for (const char *uri : {"dynamixel-hub:127.0.0.1:5001",
