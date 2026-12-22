@@ -308,7 +308,6 @@ PortHandlerDynamixelHubBridge::PortHandlerDynamixelHubBridge(const char *port_na
       transport_(TRANSPORT_TCP),
       baudrate_(1000000),
       target_port_(DYNAMIXEL_HUB_BRIDGE_BASE_PORT),
-      channel_(0),
       service_id_(DYNAMIXEL_HUB_DEFAULT_SERVICE_ID),
       packet_start_ms_(0.0),
       packet_timeout_ms_(0.0),
@@ -340,7 +339,6 @@ bool PortHandlerDynamixelHubBridge::parsePortName(const char *port_name)
 
   target_ip_ = ip;
   target_port_ = port;
-  channel_ = 0;
   return true;
 }
 
@@ -433,13 +431,20 @@ static int baudIndex(int baudrate)
 bool PortHandlerDynamixelHubBridge::setLocalBaudRate(int baudrate)
 {
   if (baudIndex(baudrate) < 0) return false;
-  baudrate_ = baudrate;
-  tx_time_per_byte_ms_ = 10.0 * 1000.0 / baudrate;
+  OptimizedSyncAccess access(this);
+  if (!access || is_using_) return false;
+  applyLocalBaudRate(baudrate);
   return true;
 }
 
+void PortHandlerDynamixelHubBridge::applyLocalBaudRate(int baudrate)
+{
+  baudrate_ = baudrate;
+  tx_time_per_byte_ms_ = 10.0 * 1000.0 / baudrate;
+}
+
 bool PortHandlerDynamixelHubBridge::readChannelSetting(
-  PortHandlerDynamixelHubService &service, uint8_t service_id, uint8_t *baud_index)
+  PortHandlerDynamixelHubService &service, uint8_t service_id, uint8_t *channel, uint8_t *baud_index) const
 {
   uint8_t config[26];
   uint8_t error = 0;
@@ -455,7 +460,7 @@ bool PortHandlerDynamixelHubBridge::readChannelSetting(
     match = i + 1;
   }
   if (match == 0 || config[20 + match - 1] >= baud_count) return false;
-  channel_ = match;
+  *channel = match;
   *baud_index = config[20 + match - 1];
   return true;
 }
@@ -465,8 +470,8 @@ bool PortHandlerDynamixelHubBridge::readRemoteBaudRate(uint8_t service_id, int *
   if (socket_fd_ < 0 || service_id > MAX_ID || !baudrate) return false;
   const std::string name = dynamixel_hub::kServicePrefix + target_ip_ + ":" + std::to_string(DYNAMIXEL_HUB_SERVICE_PORT);
   PortHandlerDynamixelHubService service(name.c_str());
-  uint8_t index;
-  if (!service.openPort() || !readChannelSetting(service, service_id, &index))
+  uint8_t channel, index;
+  if (!service.openPort() || !readChannelSetting(service, service_id, &channel, &index))
     return false;
   *baudrate = channel_baudrates[index];
   return true;
@@ -474,29 +479,42 @@ bool PortHandlerDynamixelHubBridge::readRemoteBaudRate(uint8_t service_id, int *
 
 bool PortHandlerDynamixelHubBridge::setVerifiedBaudRate(uint8_t service_id, int baudrate)
 {
+  OptimizedSyncAccess access(this);
+  if (!access || is_using_ || !ensureRemoteBaudRate(service_id, baudrate)) return false;
+  applyLocalBaudRate(baudrate);
+  return true;
+}
+
+bool PortHandlerDynamixelHubBridge::ensureRemoteBaudRate(uint8_t service_id, int baudrate)
+{
   const int wanted = service_id <= MAX_ID ? baudIndex(baudrate) : -1;
   if (socket_fd_ < 0 || wanted < 0) return false;
   const std::string name = dynamixel_hub::kServicePrefix + target_ip_ + ":" + std::to_string(DYNAMIXEL_HUB_SERVICE_PORT);
   PortHandlerDynamixelHubService service(name.c_str());
-  uint8_t current;
-  if (!service.openPort() || !readChannelSetting(service, service_id, &current))
+  uint8_t channel, current;
+  if (!service.openPort() || !readChannelSetting(service, service_id, &channel, &current))
     return false;
   if (current != wanted) {
+    // Once the write leaves this host the old slot order is unsafe, even
+    // when the new baud rate cannot be confirmed.
+    resetOptimizedSync();
     uint8_t error = 0;
     PacketHandler *ph = PacketHandler::getPacketHandler(2.0);
-    const uint8_t channel = channel_;
+    uint8_t verified_channel;
     if (ph->write1ByteTxRx(&service, service_id, 54 + channel - 1, wanted, &error) != COMM_SUCCESS ||
-        error != 0 || !readChannelSetting(service, service_id, &current) ||
-        channel_ != channel || current != wanted) return false;
+        error != 0 || !readChannelSetting(service, service_id, &verified_channel, &current) ||
+        verified_channel != channel || current != wanted) return false;
   }
-  return setLocalBaudRate(baudrate);
+  return true;
 }
 
 bool PortHandlerDynamixelHubBridge::setBaudRate(const int baudrate)
 {
   // Success only confirms local packet timing.
-  if (!setLocalBaudRate(baudrate)) return false;
-  if (!setVerifiedBaudRate(service_id_, baudrate)) {
+  OptimizedSyncAccess access(this);
+  if (!access || is_using_ || baudIndex(baudrate) < 0) return false;
+  applyLocalBaudRate(baudrate);
+  if (!ensureRemoteBaudRate(service_id_, baudrate)) {
     fprintf(stderr, "[PortHandlerDynamixelHubBridge] Local timing set to %d bps; remote baud unconfirmed for %s.\n",
             baudrate, port_name_);
   }

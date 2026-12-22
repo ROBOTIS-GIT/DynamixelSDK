@@ -34,6 +34,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include "opt_sync_limits.h"
+#include "opt_sync_dispatch.h"
 #if defined(ARDUINO) || defined(__OPENCR__) || defined(__OPENCM904__) || defined(ARDUINO_OpenRB)
 #include "../../include/dynamixel_sdk/rx_failure_capture.h"
 #else
@@ -320,33 +321,33 @@ void Protocol2PacketHandler::removeStuffing(uint8_t *packet)
 
 int Protocol2PacketHandler::txPacket(PortHandler *port, uint8_t *txpacket)
 {
+  if (txpacket[PKT_INSTRUCTION] != INST_OPTIMIZED_SYNC_READ)
+    return sendPacket(port, txpacket);
+
+  OptimizedAccess access(port);
+  if (!access) return COMM_PORT_BUSY;
+  const uint16_t length = DXL_MAKEWORD(txpacket[PKT_LENGTH_L], txpacket[PKT_LENGTH_H]);
+  if (length < 4) return COMM_TX_ERROR;
+  // Raw configuration and writes must not overwrite a group's slot mapping.
+  const bool read_only = length == 4 && txpacket[PKT_PARAMETER0] == OPTIMIZED_SYNC_READ;
+  if (!read_only && !port->optimized_sync_owner_.expired())
+    return COMM_PORT_BUSY;
+  return sendPacket(port, txpacket);
+}
+
+int Protocol2PacketHandler::sendPacket(PortHandler *port, uint8_t *txpacket)
+{
   uint16_t total_packet_length   = 0;
   uint16_t written_packet_length = 0;
 
-  std::unique_lock<PortHandler::OptimizedSyncMutex> access;
-  if (txpacket[PKT_INSTRUCTION] == INST_OPTIMIZED_SYNC_READ)
-  {
-    access = std::unique_lock<PortHandler::OptimizedSyncMutex>(
-      port->optimized_sync_mutex_, std::try_to_lock);
-    if (!access.owns_lock())
-      return COMM_PORT_BUSY;
-
-    if (const auto owner = port->optimized_sync_owner_.lock())
-    {
-      const uint16_t length = DXL_MAKEWORD(txpacket[PKT_LENGTH_L], txpacket[PKT_LENGTH_H]);
-      if (length < 4)
-        return COMM_TX_ERROR;
-      const uint8_t option = txpacket[PKT_PARAMETER0];
-      // A standalone read contains no ID list or write payload.
-      const bool read_only = length == 4 && option == OPTIMIZED_SYNC_READ;
-      if (!read_only && (owner->authorized_option == 0 || owner->authorized_option != option))
-        return COMM_PORT_BUSY;
-      owner->authorized_option = 0;
-    }
-  }
-
+#if defined(ARDUINO_OpenRB)
+  if (port->is_using_)
+    return COMM_PORT_BUSY;
+  port->is_using_ = true;
+#else
   if (port->is_using_.exchange(true))
     return COMM_PORT_BUSY;
+#endif
 
   // byte stuffing for header
   addStuffing(txpacket);
@@ -1247,6 +1248,9 @@ int Protocol2PacketHandler::optimizedSyncConfigTx(PortHandler *port, uint8_t con
 {
   if (config_option != OPTIMIZED_SYNC_CONFIG_READ && config_option != OPTIMIZED_SYNC_CONFIG_WRITE)
     return COMM_TX_ERROR;
+  const bool grouped = optimized_sync::consume(port, config_option, address, length, id_list, id_count);
+  OptimizedAccess access(grouped ? nullptr : port);
+  if (!grouped && (!access || !port->optimized_sync_owner_.expired())) return COMM_PORT_BUSY;
   if (id_count == 0 || id_list == NULL)
     return COMM_NOT_AVAILABLE;
 
@@ -1269,7 +1273,7 @@ int Protocol2PacketHandler::optimizedSyncConfigTx(PortHandler *port, uint8_t con
   memcpy(txpacket + PKT_PARAMETER0, config, sizeof(config));
   memcpy(txpacket + PKT_PARAMETER0 + sizeof(config), id_list, id_count);
 
-  result = txPacket(port, txpacket);
+  result = sendPacket(port, txpacket);
   if (COMM_SUCCESS == result)
     port->setPacketTimeout(optimizedRoundTripBytes(txpacket, 4u * id_count));
 
@@ -1278,25 +1282,18 @@ int Protocol2PacketHandler::optimizedSyncConfigTx(PortHandler *port, uint8_t con
 
 int Protocol2PacketHandler::optimizedSyncReadTx(PortHandler *port, uint16_t read_data_length, uint16_t id_count)
 {
+  const bool grouped = optimized_sync::consume(port, read_data_length, id_count);
+  OptimizedAccess access(grouped ? nullptr : port);
+  if (!grouped && !access) return COMM_PORT_BUSY;
   if (id_count == 0)
     return COMM_NOT_AVAILABLE;
 
   if (!optimized_sync::replyFits(id_count, read_data_length))
     return COMM_TX_ERROR;
 
-  const uint16_t param_length = 1;
-  int result = COMM_TX_FAIL;
-  if (!optimized_sync::requestFits(param_length))
-    return COMM_TX_ERROR;
-  uint8_t txpacket[TXPACKET_MAX_LEN];
-
-  txpacket[PKT_ID]            = BROADCAST_ID;
-  txpacket[PKT_LENGTH_L]      = DXL_LOBYTE(param_length + 3);
-  txpacket[PKT_LENGTH_H]      = DXL_HIBYTE(param_length + 3);
-  txpacket[PKT_INSTRUCTION]   = INST_OPTIMIZED_SYNC_READ;
-  txpacket[PKT_PARAMETER0]    = OPTIMIZED_SYNC_READ;
-
-  result = txPacket(port, txpacket);
+  // The single read option cannot require byte stuffing.
+  uint8_t txpacket[11] = {0, 0, 0, 0, BROADCAST_ID, 4, 0, INST_OPTIMIZED_SYNC_READ, OPTIMIZED_SYNC_READ};
+  const int result = sendPacket(port, txpacket);
   if (COMM_SUCCESS == result)
     port->setPacketTimeout(optimizedRoundTripBytes(txpacket, (4u + read_data_length) * id_count));
 
@@ -1305,6 +1302,9 @@ int Protocol2PacketHandler::optimizedSyncReadTx(PortHandler *port, uint16_t read
 
 int Protocol2PacketHandler::optimizedSyncWriteTx(PortHandler *port, uint8_t *data_block, uint16_t data_block_length)
 {
+  const bool grouped = optimized_sync::consume(port, data_block, data_block_length);
+  OptimizedAccess access(grouped ? nullptr : port);
+  if (!grouped && (!access || !port->optimized_sync_owner_.expired())) return COMM_PORT_BUSY;
   if (data_block_length == 0 || data_block == NULL)
     return COMM_NOT_AVAILABLE;
 
@@ -1322,7 +1322,7 @@ int Protocol2PacketHandler::optimizedSyncWriteTx(PortHandler *port, uint8_t *dat
   for (uint16_t s = 0; s < data_block_length; s++)
     txpacket[PKT_PARAMETER0 + 1 + s] = data_block[s];
 
-  result = txPacket(port, txpacket);
+  result = sendPacket(port, txpacket);
   if (COMM_SUCCESS == result)
     port->is_using_ = false;
 
@@ -1331,6 +1331,10 @@ int Protocol2PacketHandler::optimizedSyncWriteTx(PortHandler *port, uint8_t *dat
 
 int Protocol2PacketHandler::optimizedSyncReadAndWriteTx(PortHandler *port, uint8_t *data_block, uint16_t data_block_length, uint16_t read_data_length, uint16_t id_count, uint32_t return_delay_usec)
 {
+  const bool grouped = optimized_sync::consume(port, data_block, data_block_length,
+                                                read_data_length, id_count, return_delay_usec);
+  OptimizedAccess access(grouped ? nullptr : port);
+  if (!grouped && (!access || !port->optimized_sync_owner_.expired())) return COMM_PORT_BUSY;
   if (data_block_length == 0 || data_block == NULL || id_count == 0)
     return COMM_NOT_AVAILABLE;
 
@@ -1368,7 +1372,7 @@ int Protocol2PacketHandler::optimizedSyncReadAndWriteTx(PortHandler *port, uint8
   txpacket[PKT_PARAMETER0 + p++] = DXL_LOBYTE(request.delay_usec);
   txpacket[PKT_PARAMETER0 + p++] = DXL_HIBYTE(request.delay_usec);
 
-  const int result = txPacket(port, txpacket);
+  const int result = sendPacket(port, txpacket);
 
   if (COMM_SUCCESS == result)
   {

@@ -325,6 +325,48 @@ void testOptimizedPortOwnership()
   check(ph->rxPacket(&port, status, true) == COMM_SUCCESS, "direct configuration reply");
 }
 
+void testForwardedGroupTx()
+{
+  using namespace dynamixel;
+  class Forwarder : public Protocol2PacketHandler
+  {
+  public:
+    Forwarder() : Protocol2PacketHandler(*getInstance()) {}
+    int optimizedSyncWriteTx(PortHandler *port, uint8_t *data, uint16_t length) override
+    {
+      auto *ph = getInstance();
+      int other = COMM_TX_FAIL;
+      std::thread contender([&]() {other = ph->optimizedSyncWriteTx(port, data, length);});
+      contender.join();
+      check(other == COMM_PORT_BUSY && ph->optimizedSyncWriteTx(port, data, length - 1) == COMM_PORT_BUSY,
+        "another thread or a different request cannot use the group's access");
+      const int result = ph->optimizedSyncWriteTx(port, data, length);
+      check(ph->optimizedSyncWriteTx(port, data, length) == COMM_PORT_BUSY,
+        "a forwarder cannot use one call to send two packets");
+      return result;
+    }
+  } handler;
+  struct ReplyPort : MemoryPort
+  {
+    int writePort(uint8_t *packet, int length) override
+    {
+      const int result = MemoryPort::writePort(packet, length);
+      if (length > 8 && packet[8] == OPTIMIZED_SYNC_READ) response(true);
+      return result;
+    }
+  } port;
+  GroupOptimizedSyncRead group(&port, &handler);
+  uint8_t id = 1, data[] = {0x34, 0x12};
+  check(group.configureRead(&id, 1, 700, 2) == COMM_SUCCESS &&
+    group.configureWrite(&id, 1, 600, 2) == COMM_SUCCESS && group.addParam(id, data) &&
+    group.txRxRead() == COMM_SUCCESS && group.txWrite() == COMM_SUCCESS &&
+    group.txReadAfterWrite(300) == COMM_SUCCESS,
+    "forwarding to the standard handler uses the group's access");
+  port.response(true);
+  check(group.rxPacket() == COMM_SUCCESS && group.getData(id, 700, 2) == 0x1234 &&
+    port.sent.size() == 5, "one packet per forwarded operation");
+}
+
 void testConcurrentConfiguration()
 {
   MemoryPort port;
@@ -463,6 +505,7 @@ int main()
     testPendingReply();
     testReplySlots();
     testOptimizedPortOwnership();
+    testForwardedGroupTx();
     testConcurrentConfiguration();
     testSlowOptimizedPort();
     testUnstuffedStatus();

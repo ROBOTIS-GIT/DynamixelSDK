@@ -89,10 +89,11 @@ class WINDECLSPEC PortHandlerDynamixelHubBridge : public PortHandler
   void setPortName(const char *port_name) override;
   char *getPortName() override;
   bool setBaudRate(const int baudrate) override;
-  // Local timing only.
+  // Local timing only. Baud changes are rejected while a request is pending.
   bool setLocalBaudRate(int baudrate);
   bool readRemoteBaudRate(uint8_t service_id, int *baudrate);
-  // Update local timing after verifying the remote baud rate.
+  // Update local timing after verifying the remote baud rate. Reconfigure
+  // Optimized Sync after a channel change, even if its write ACK was lost.
   bool setVerifiedBaudRate(uint8_t service_id, int baudrate);
   int getBaudRate() override;
   int getBytesAvailable() override;
@@ -115,8 +116,10 @@ class WINDECLSPEC PortHandlerDynamixelHubBridge : public PortHandler
   };
 
   bool parsePortName(const char *port_name);
+  void applyLocalBaudRate(int baudrate);
+  bool ensureRemoteBaudRate(uint8_t service_id, int baudrate);
   bool readChannelSetting(PortHandlerDynamixelHubService &service, uint8_t service_id,
-                          uint8_t *baud_index);
+                          uint8_t *channel, uint8_t *baud_index) const;
   bool fillUdpRecvBuffer();
   double getCurrentTimeMs() const;
 
@@ -129,7 +132,6 @@ class WINDECLSPEC PortHandlerDynamixelHubBridge : public PortHandler
   char port_name_[200]{};
   std::string target_ip_;
   uint16_t target_port_;
-  uint8_t channel_;
   uint8_t service_id_;
   double packet_start_ms_;
   double packet_timeout_ms_;

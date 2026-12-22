@@ -48,7 +48,6 @@
 #include <stdint.h>
 #include <atomic>
 #include <memory>
-#include <mutex>
 
 namespace dynamixel
 {
@@ -65,42 +64,56 @@ class WINDECLSPEC PortHandler
   struct OptimizedSyncOwner
   {
     std::atomic<bool> valid{true};
-    uint8_t authorized_option = 0;
   };
-#if defined(__GLIBCXX__) && !defined(_GLIBCXX_HAS_GTHREADS)
-  // Bare-metal libstdc++ does not provide recursive_mutex. The group calls
-  // txPacket on the same thread while it owns the configuration.
-  class OptimizedSyncMutex
-  {
-   public:
-    bool try_lock()
-    {
-      static thread_local char context;
-      void *expected = nullptr;
-      if (!holder_.compare_exchange_strong(expected, &context) && expected != &context)
-        return false;
-      ++depth_;
-      return true;
-    }
-
-    void lock() { while (!try_lock()) {} }
-    void unlock() { if (--depth_ == 0) holder_ = nullptr; }
-
-   private:
-    std::atomic<void *> holder_{nullptr};
-    unsigned depth_ = 0;
-  };
-#else
-  using OptimizedSyncMutex = std::recursive_mutex;
-#endif
-  OptimizedSyncMutex optimized_sync_mutex_;
   std::weak_ptr<OptimizedSyncOwner> optimized_sync_owner_;
 
+#if defined(ARDUINO_OpenRB)
+  // The stock OpenRB-150 sketch calls the SDK from the foreground only.
+  bool optimized_sync_active_ = false;
+#else
+  std::atomic_flag optimized_sync_active_ = ATOMIC_FLAG_INIT;
+#endif
+
  protected:
-  /// Call when closing or replacing the transport, not when flushing its input.
+  // Serialize Optimized Sync configuration, its users and HUB baud changes.
+  // Ordinary SDK calls never take this guard. A pending reply outlives it.
+  class OptimizedSyncAccess
+  {
+   public:
+    explicit OptimizedSyncAccess(PortHandler *port) : port_(nullptr)
+    {
+      if (!port) return;
+#if defined(ARDUINO_OpenRB)
+      if (port->optimized_sync_active_) return;
+      port->optimized_sync_active_ = true;
+#else
+      if (port->optimized_sync_active_.test_and_set(std::memory_order_acquire)) return;
+#endif
+      port_ = port;
+    }
+
+    OptimizedSyncAccess(const OptimizedSyncAccess &) = delete;
+    OptimizedSyncAccess &operator=(const OptimizedSyncAccess &) = delete;
+    explicit operator bool() const { return port_ != nullptr; }
+    PortHandler *port() const { return port_; }
+
+    ~OptimizedSyncAccess()
+    {
+      if (!port_) return;
+#if defined(ARDUINO_OpenRB)
+      port_->optimized_sync_active_ = false;
+#else
+      port_->optimized_sync_active_.clear(std::memory_order_release);
+#endif
+    }
+
+   private:
+    PortHandler *port_;
+  };
+
+  /// Serialize transport changes with I/O. Flushing input is not a reset.
   void resetOptimizedSync()
   {
-    const std::lock_guard<OptimizedSyncMutex> lock(optimized_sync_mutex_);
     if (const auto owner = optimized_sync_owner_.lock())
       owner->valid = false;
     optimized_sync_owner_.reset();

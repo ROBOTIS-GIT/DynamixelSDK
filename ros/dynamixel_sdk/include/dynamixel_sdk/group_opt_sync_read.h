@@ -42,7 +42,7 @@ namespace dynamixel
 class WINDECLSPEC GroupOptimizedSyncRead : public GroupHandler
 {
 private:
-  class Access;
+  using Access = PortHandler::OptimizedSyncAccess;
   std::shared_ptr<PortHandler::OptimizedSyncOwner> owner_;
   uint16_t read_start_address_;
   uint16_t read_data_length_;

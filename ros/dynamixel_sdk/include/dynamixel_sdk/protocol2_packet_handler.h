@@ -38,6 +38,9 @@ class WINDECLSPEC Protocol2PacketHandler : public PacketHandler
 
   Protocol2PacketHandler();
 
+  using OptimizedAccess = PortHandler::OptimizedSyncAccess;
+  int sendPacket(PortHandler *port, uint8_t *txpacket);
+
   uint16_t    updateCRC(uint16_t crc_accum, uint8_t *data_blk_ptr, uint16_t data_blk_size);
   void        addStuffing(uint8_t *packet);
   void        removeStuffing(uint8_t *packet);
