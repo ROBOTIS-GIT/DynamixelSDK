@@ -14,6 +14,8 @@
 //
 // Author: Hyungyu Kim
 
+// The OpenRB-150 Arduino core builds every source under src with C++11.
+#if !defined(ARDUINO_OpenRB) || __cplusplus >= 201703L
 #include "dynamixel_easy_sdk/motor.hpp"
 #include "dynamixel_easy_sdk/connector.hpp"
 
@@ -754,3 +756,4 @@ Result<uint32_t, DxlError> Motor::readData(uint8_t id, const std::string & item_
 }
 
 }  // namespace dynamixel
+#endif
