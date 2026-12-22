@@ -123,6 +123,32 @@ void testStatusBuffer()
     port.sent.size() == 2 && !port.is_using_, "ACTION and broadcast writes need no status buffer");
 }
 
+void testPendingReply()
+{
+  MemoryPort port;
+  auto * ph = dynamixel::PacketHandler::getPacketHandler(2.0);
+  dynamixel::GroupOptimizedSyncRead group(&port, ph);
+  uint8_t id = 1, value = 7;
+  check(group.configureRead(&id, 1, 700, 2) == COMM_SUCCESS &&
+    group.configureWrite(&id, 1, 600, 1) == COMM_SUCCESS && group.addParam(id, &value) &&
+    group.txReadAfterWrite(300) == COMM_SUCCESS, "start a split request");
+  port.response(true);
+  const auto sent = port.sent.size();
+  for (auto version : {1.0f, 2.0f}) {
+    auto * handler = dynamixel::PacketHandler::getPacketHandler(version);
+    check(handler->write1ByteTxOnly(&port, id, 65, value) == COMM_PORT_BUSY &&
+      handler->regWriteTxOnly(&port, id, 65, 1, &value) == COMM_PORT_BUSY &&
+      port.is_using_, "rejected writes preserve the pending reply");
+  }
+  std::vector<uint8_t> ids;
+  check(ph->broadcastPing(&port, ids) == COMM_PORT_BUSY && group.txWrite() == COMM_PORT_BUSY &&
+    port.sent.size() == sent && group.rxPacket() == COMM_SUCCESS &&
+    group.getData(id, 700, 2) == 0x1234 && !port.is_using_, "pending reply survives contention");
+  group.clearParam();
+  check(ph->optimizedSyncConfigTx(&port, OPTIMIZED_SYNC_WRITE, 600, 1, &id, 1) == COMM_TX_ERROR &&
+    port.sent.size() == sent, "configuration API rejects write requests");
+}
+
 void testWriteInitialization()
 {
   MemoryPort port;
@@ -384,6 +410,7 @@ int main()
   try {
     testStatusBuffer();
     testWriteInitialization();
+    testPendingReply();
     testOptimizedPortOwnership();
     testConcurrentConfiguration();
     testSlowOptimizedPort();
