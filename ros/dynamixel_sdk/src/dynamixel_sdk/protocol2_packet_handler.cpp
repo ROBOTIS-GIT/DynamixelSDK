@@ -33,15 +33,12 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
-#include <atomic>
 #include <memory>
 #include <new>
 #include "opt_sync_limits.h"
 #if defined(ARDUINO) || defined(__OPENCR__) || defined(__OPENCM904__) || defined(ARDUINO_OpenRB)
-#include "../../include/dynamixel_sdk/rx_packet_observer.h"
 #include "../../include/dynamixel_sdk/rx_failure_capture.h"
 #else
-#include "rx_packet_observer.h"
 #include "rx_failure_capture.h"
 #endif
 
@@ -75,8 +72,6 @@ using namespace dynamixel;
 
 namespace
 {
-std::atomic<bool> debug_mode{false};
-std::atomic<RxPacketObserver> rx_packet_observer{nullptr};
 thread_local RxFailureCapture * scoped_failure_capture = nullptr;
 
 // txPacket has already updated the request length for byte stuffing.
@@ -118,18 +113,6 @@ int receiveMatchingStatus(Protocol2PacketHandler & handler, PortHandler * port,
   return COMM_RX_TIMEOUT;
 }
 
-#if defined(__cpp_lib_atomic_is_always_lock_free)
-static_assert(std::atomic<RxPacketObserver>::is_always_lock_free,
-              "The receive observer requires a lock-free callback pointer");
-#else
-static_assert(ATOMIC_POINTER_LOCK_FREE == 2 && sizeof(RxPacketObserver) == sizeof(void *),
-              "The receive observer requires a lock-free callback pointer");
-#endif
-}
-
-void dynamixel::setRxPacketObserver(RxPacketObserver observer) noexcept
-{
-  rx_packet_observer.store(observer, std::memory_order_release);
 }
 
 dynamixel::ScopedRxFailureCapture::ScopedRxFailureCapture(RxFailureCapture * sink) noexcept
@@ -137,11 +120,6 @@ dynamixel::ScopedRxFailureCapture::ScopedRxFailureCapture(RxFailureCapture * sin
 dynamixel::ScopedRxFailureCapture::~ScopedRxFailureCapture() { scoped_failure_capture = previous_; }
 
 Protocol2PacketHandler *Protocol2PacketHandler::unique_instance_ = new Protocol2PacketHandler();
-
-void Protocol2PacketHandler::setDebugMode(bool enable)
-{
-  debug_mode.store(enable, std::memory_order_relaxed);
-}
 
 Protocol2PacketHandler::Protocol2PacketHandler() { }
 
@@ -404,14 +382,6 @@ int Protocol2PacketHandler::txPacket(PortHandler *port, uint8_t *txpacket)
     return COMM_TX_FAIL;
   }
 
-  if (debug_mode.load(std::memory_order_relaxed))
-  {
-    printf("  [TX %d bytes]:", total_packet_length);
-    for (uint16_t i = 0; i < total_packet_length; i++)
-      printf(" %02X", txpacket[i]);
-    printf("\n");
-  }
-
   return COMM_SUCCESS;
 }
 
@@ -533,35 +503,11 @@ int Protocol2PacketHandler::rxPacket(PortHandler *port, uint8_t *rxpacket, bool 
   }
   port->is_using_ = false;
 
-  if (auto * capture = scoped_failure_capture) {
-    if (capture->port == port && skip_stuffing)
-      capture->observe(rxpacket, rx_length, wait_length, result, skip_stuffing);
-  }
-
-  if (const auto observer = rx_packet_observer.load(std::memory_order_acquire))
-    observer(port, rxpacket, rx_length, wait_length, result, skip_stuffing);
+  if (skip_stuffing && scoped_failure_capture && scoped_failure_capture->port == port)
+    scoped_failure_capture->observe(rxpacket, rx_length, wait_length, result, true);
 
   if ((result == COMM_SUCCESS) && (false == skip_stuffing))
     removeStuffing(rxpacket);
-
-  const bool debug = debug_mode.load(std::memory_order_relaxed);
-  if (debug && result == COMM_SUCCESS)
-  {
-    uint16_t rx_total = DXL_MAKEWORD(rxpacket[PKT_LENGTH_L], rxpacket[PKT_LENGTH_H]) + PKT_LENGTH_H + 1;
-    printf("  [RX %d bytes]:", rx_total);
-    for (uint16_t i = 0; i < rx_total; i++)
-      printf(" %02X", rxpacket[i]);
-    printf("\n");
-  }
-  else if (debug && rx_length > 0)
-  {
-    FILE *out = stdout;
-    fprintf(out, "  [RX RAW result=%d rx=%d wait=%d bytes]:", result, rx_length, wait_length);
-    for (uint16_t i = 0; i < rx_length; i++)
-      fprintf(out, " %02X", rxpacket[i]);
-    fprintf(out, "\n");
-    fflush(out);
-  }
 
   return result;
 }

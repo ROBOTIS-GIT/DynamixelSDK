@@ -109,15 +109,12 @@ if(BUILD_TESTING)
   add_executable(native_packet_test test/native_packet_test.cpp)
   target_link_libraries(native_packet_test PRIVATE dynamixel_sdk Threads::Threads)
   add_test(NAME native_optimized_packets COMMAND native_packet_test)
-  add_executable(rx_observer_test test/rx_observer_test.cpp)
-  target_link_libraries(rx_observer_test PRIVATE dynamixel_sdk)
-  add_test(NAME rx_observer_packets COMMAND rx_observer_test)
   add_executable(rx_failure_capture_test test/rx_failure_capture_test.cpp)
   target_link_libraries(rx_failure_capture_test PRIVATE dynamixel_sdk Threads::Threads)
   add_test(NAME rx_failure_capture_packets COMMAND rx_failure_capture_test)
   if(UNIX AND NOT APPLE)
     # A sourced ROS underlay can otherwise load an older SDK with the same SONAME.
-    set_tests_properties(native_optimized_packets rx_observer_packets rx_failure_capture_packets PROPERTIES
+    set_tests_properties(native_optimized_packets rx_failure_capture_packets PROPERTIES
       ENVIRONMENT "LD_LIBRARY_PATH=$<TARGET_FILE_DIR:dynamixel_sdk>:$ENV{LD_LIBRARY_PATH}"
     )
   endif()

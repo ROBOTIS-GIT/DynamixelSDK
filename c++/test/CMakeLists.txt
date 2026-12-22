@@ -76,10 +76,6 @@ else()
 endif()
 
 enable_testing()
-add_executable(rx_observer_test rx_observer_test.cpp)
-target_link_libraries(rx_observer_test PRIVATE ${_dxl_link_target})
-add_test(NAME rx_observer_packets COMMAND rx_observer_test)
-
 add_executable(rx_failure_capture_test rx_failure_capture_test.cpp)
 find_package(Threads REQUIRED)
 target_link_libraries(rx_failure_capture_test PRIVATE ${_dxl_link_target} Threads::Threads)

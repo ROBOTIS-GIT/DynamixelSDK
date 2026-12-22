@@ -48,7 +48,6 @@ class WINDECLSPEC Protocol2PacketHandler : public PacketHandler
   /// @return Protocol2PacketHandler instance
   ////////////////////////////////////////////////////////////////////////////////
   static Protocol2PacketHandler *getInstance() { return unique_instance_; }
-  static void setDebugMode(bool enable);
 
   virtual ~Protocol2PacketHandler() { }
 

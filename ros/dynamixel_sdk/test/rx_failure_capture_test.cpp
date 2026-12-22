@@ -21,7 +21,6 @@
 #include <iostream>
 #include <stdexcept>
 #include <vector>
-#include <dynamixel_sdk/rx_packet_observer.h>
 
 void check(bool ok, const char * msg)
 {
