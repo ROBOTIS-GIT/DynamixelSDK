@@ -122,6 +122,7 @@ class WINDECLSPEC PortHandlerDynamixelHubBridge : public PortHandler
   {
     uint8_t channel;
     uint8_t baud_index;
+    bool applied;
   };
 
   bool parsePortName(const char *port_name);

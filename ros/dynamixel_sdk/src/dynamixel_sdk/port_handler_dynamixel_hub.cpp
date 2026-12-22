@@ -461,7 +461,8 @@ void PortHandlerDynamixelHubBridge::applyLocalBaudRate(int baudrate)
 bool PortHandlerDynamixelHubBridge::readChannelSetting(
   PortHandlerDynamixelHubService &service, uint8_t service_id, ChannelSetting &setting) const
 {
-  uint8_t config[26];
+  // Read socket mappings, configured and applied baud indices, and the pending mask together.
+  uint8_t config[66 - 34 + 1];
   uint8_t error = 0;
   PacketHandler *ph = PacketHandler::getPacketHandler(2.0);
   if (ph->readTxRx(&service, service_id, 34, sizeof(config), config, &error) != COMM_SUCCESS ||
@@ -474,8 +475,12 @@ bool PortHandlerDynamixelHubBridge::readChannelSetting(
     if (match != 0) return false;
     match = i + 1;
   }
-  if (match == 0 || config[20 + match - 1] >= baud_count) return false;
-  setting = {match, config[20 + match - 1]};
+  if (match == 0) return false;
+  const unsigned slot = match - 1;
+  const uint8_t configured = config[54 - 34 + slot];
+  if (configured >= baud_count) return false;
+  const bool pending = (config[66 - 34] & (1u << slot)) != 0;
+  setting = {match, configured, !pending && config[60 - 34 + slot] == configured};
   return true;
 }
 
@@ -508,37 +513,22 @@ bool PortHandlerDynamixelHubBridge::ensureRemoteBaudRate(uint8_t service_id, int
   ChannelSetting setting{};
   if (!service.openPort() || !readChannelSetting(service, service_id, setting))
     return false;
-  // Firmware version 1 ships with two layouts. Identify the bridge before writing.
-  PacketHandler *ph = PacketHandler::getPacketHandler(2.0);
-  uint8_t layout = 0, error = 0;
-  if (ph->read1ByteTxRx(&service, service_id, 768, &layout, &error) != COMM_SUCCESS ||
-      error != 0 || (layout != 1 && layout != 2)) return false;
+  if (setting.baud_index == wanted && setting.applied) return true;
 
+  resetOptimizedSync();
+  const uint8_t channel = setting.channel;
   if (setting.baud_index != wanted) {
-    // Once the write leaves this host the old slot order is unsafe, even
-    // when the new baud rate cannot be confirmed.
-    resetOptimizedSync();
-    ChannelSetting verified{};
-    if (ph->write1ByteTxRx(&service, service_id, 54 + setting.channel - 1, wanted, &error) != COMM_SUCCESS ||
-        error != 0 || !readChannelSetting(service, service_id, verified) ||
-        verified.channel != setting.channel || verified.baud_index != wanted) return false;
+    uint8_t error = 0;
+    PacketHandler *ph = PacketHandler::getPacketHandler(2.0);
+    if (ph->write1ByteTxRx(&service, service_id, 54 + channel - 1, wanted, &error) != COMM_SUCCESS ||
+        error != 0) return false;
   }
 
-  // Layout 1 reports applied baud and pending only for the C5 link.
-  // Layout 2 reports all six applied indices (60..65) and a pending mask (66).
-  if (layout == 1 && setting.channel != 6) return true;
-  const unsigned slot = setting.channel - 1;
-  const bool legacy = layout == 1;
+  // UART reconfiguration can complete after the write acknowledgement.
   for (unsigned attempt = 0; attempt < 3; ++attempt) {
-    uint8_t state[13];
-    if (ph->readTxRx(&service, service_id, legacy ? 59 : 54, legacy ? 3 : 13,
-                     state, &error) != COMM_SUCCESS ||
-        error != 0) return false;
-    if (state[legacy ? 0 : slot] != wanted || (legacy && state[2] > 1)) return false;
-    const bool pending = legacy ? state[2] != 0 : (state[12] & (1u << slot)) != 0;
-    if (!pending && state[legacy ? 1 : 6 + slot] == wanted) return true;
-    resetOptimizedSync();
-    if (!pending) return false;
+    if (!readChannelSetting(service, service_id, setting) ||
+        setting.channel != channel || setting.baud_index != wanted) return false;
+    if (setting.applied) return true;
   }
   return false;
 }
