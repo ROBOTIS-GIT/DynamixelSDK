@@ -508,29 +508,37 @@ bool PortHandlerDynamixelHubBridge::ensureRemoteBaudRate(uint8_t service_id, int
   ChannelSetting setting{};
   if (!service.openPort() || !readChannelSetting(service, service_id, setting))
     return false;
+  // Firmware version 1 ships with two layouts. Identify the bridge before writing.
+  PacketHandler *ph = PacketHandler::getPacketHandler(2.0);
+  uint8_t layout = 0, error = 0;
+  if (ph->read1ByteTxRx(&service, service_id, 768, &layout, &error) != COMM_SUCCESS ||
+      error != 0 || (layout != 1 && layout != 2)) return false;
+
   if (setting.baud_index != wanted) {
     // Once the write leaves this host the old slot order is unsafe, even
     // when the new baud rate cannot be confirmed.
     resetOptimizedSync();
-    uint8_t error = 0;
-    PacketHandler *ph = PacketHandler::getPacketHandler(2.0);
     ChannelSetting verified{};
     if (ph->write1ByteTxRx(&service, service_id, 54 + setting.channel - 1, wanted, &error) != COMM_SUCCESS ||
         error != 0 || !readChannelSetting(service, service_id, verified) ||
         verified.channel != setting.channel || verified.baud_index != wanted) return false;
   }
-  // Channel 6 exposes both the configured baud (59) and the UART state
-  // (60 applied, 61 pending). A matching setting alone can precede apply.
-  if (setting.channel != 6) return true;
-  PacketHandler *ph = PacketHandler::getPacketHandler(2.0);
+
+  // Layout 1 reports applied baud and pending only for the C5 link.
+  // Layout 2 reports all six applied indices (60..65) and a pending mask (66).
+  if (layout == 1 && setting.channel != 6) return true;
+  const unsigned slot = setting.channel - 1;
+  const bool legacy = layout == 1;
   for (unsigned attempt = 0; attempt < 3; ++attempt) {
-    uint8_t state[3], error = 0;
-    if (ph->readTxRx(&service, service_id, 59, sizeof(state), state, &error) != COMM_SUCCESS ||
+    uint8_t state[13];
+    if (ph->readTxRx(&service, service_id, legacy ? 59 : 54, legacy ? 3 : 13,
+                     state, &error) != COMM_SUCCESS ||
         error != 0) return false;
-    if (state[0] == wanted && state[1] == wanted && state[2] == 0) return true;
-    // Another client may have started this change before our first read.
+    if (state[legacy ? 0 : slot] != wanted || (legacy && state[2] > 1)) return false;
+    const bool pending = legacy ? state[2] != 0 : (state[12] & (1u << slot)) != 0;
+    if (!pending && state[legacy ? 1 : 6 + slot] == wanted) return true;
     resetOptimizedSync();
-    if (state[0] != wanted || state[2] != 1) return false;
+    if (!pending) return false;
   }
   return false;
 }
