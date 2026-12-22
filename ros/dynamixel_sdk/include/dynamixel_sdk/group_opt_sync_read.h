@@ -49,9 +49,9 @@ private:
 
   // A validated combined frame is the snapshot. Slot order is fixed until
   // the next configuration. UINT8_MAX denotes an ID outside this group.
-  enum class Reply { None, Configuration, Data };
+  enum class Reply : uint8_t { None, Configuration, Data };
   Reply reply_ = Reply::None;
-  std::array<uint8_t, UINT8_MAX + 1> slot_by_id_;
+  std::array<uint8_t, UINT8_MAX + 1> slot_by_id_{};
 
   uint16_t write_data_length_;
   bool     write_configured_;
