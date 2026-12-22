@@ -50,3 +50,25 @@ PacketHandler *PacketHandler::getPacketHandler(float protocol_version)
 
   return (PacketHandler *)(Protocol2PacketHandler::getInstance());
 }
+
+int PacketHandler::optimizedSyncConfigTx(
+  PortHandler *, uint8_t, uint16_t, uint16_t, uint8_t *, uint16_t)
+{
+  return COMM_NOT_AVAILABLE;
+}
+
+int PacketHandler::optimizedSyncReadTx(PortHandler *, uint16_t, uint16_t)
+{
+  return COMM_NOT_AVAILABLE;
+}
+
+int PacketHandler::optimizedSyncWriteTx(PortHandler *, uint8_t *, uint16_t)
+{
+  return COMM_NOT_AVAILABLE;
+}
+
+int PacketHandler::optimizedSyncReadAndWriteTx(
+  PortHandler *, uint8_t *, uint16_t, uint16_t, uint16_t, uint32_t)
+{
+  return COMM_NOT_AVAILABLE;
+}

@@ -614,20 +614,23 @@ class WINDECLSPEC PacketHandler
   virtual int bulkWriteTxOnly (PortHandler *port, uint8_t *param, uint16_t param_length) = 0;
 
   virtual int fastSyncReadTx(PortHandler *port, uint16_t start_address, uint16_t data_length, uint8_t *param, uint16_t param_length) = 0;
+  virtual int fastBulkReadTx(PortHandler *port, uint8_t *param, uint16_t param_length) = 0;
+
+  // Optional extension. Existing handlers can keep their legacy operations
+  // and report unsupported instructions without implementing these methods.
   /// @brief Protocol 2.0 only (INST_OPTIMIZED_SYNC_READ + Option 0x82 or 0x83).
   /// @note While a GroupOptimizedSyncRead owns this PortHandler, use the group
   ///       for configuration and writes. Direct calls return COMM_PORT_BUSY.
   ///       A standalone read can still be received through the group.
   /// @param config_option OPTIMIZED_SYNC_CONFIG_READ (0x82) or OPTIMIZED_SYNC_CONFIG_WRITE (0x83)
   /// @param length read byte count (read config) or write byte count (write config)
-  virtual int optimizedSyncConfigTx(PortHandler *port, uint8_t config_option, uint16_t address, uint16_t length, uint8_t *id_list, uint16_t id_count) = 0;
+  virtual int optimizedSyncConfigTx(PortHandler *port, uint8_t config_option, uint16_t address, uint16_t length, uint8_t *id_list, uint16_t id_count);
   /// @brief Protocol 2.0 only (INST_OPTIMIZED_SYNC_READ + Option 0x02).
-  virtual int optimizedSyncReadTx(PortHandler *port, uint16_t read_data_length, uint16_t id_count) = 0;
+  virtual int optimizedSyncReadTx(PortHandler *port, uint16_t read_data_length, uint16_t id_count);
   /// @brief Protocol 2.0 only (INST_OPTIMIZED_SYNC_READ + Option 0x03).
-  virtual int optimizedSyncWriteTx(PortHandler *port, uint8_t *data_block, uint16_t data_block_length) = 0;
+  virtual int optimizedSyncWriteTx(PortHandler *port, uint8_t *data_block, uint16_t data_block_length);
   /// @brief Protocol 2.0 only (INST_OPTIMIZED_SYNC_READ + Option 0x32).
-  virtual int optimizedSyncReadAndWriteTx(PortHandler *port, uint8_t *data_block, uint16_t data_block_length, uint16_t read_data_length, uint16_t id_count, uint32_t return_delay_usec) = 0;
-  virtual int fastBulkReadTx(PortHandler *port, uint8_t *param, uint16_t param_length) = 0;
+  virtual int optimizedSyncReadAndWriteTx(PortHandler *port, uint8_t *data_block, uint16_t data_block_length, uint16_t read_data_length, uint16_t id_count, uint32_t return_delay_usec);
 };
 
 }
