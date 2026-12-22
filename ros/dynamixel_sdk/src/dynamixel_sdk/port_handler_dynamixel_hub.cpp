@@ -505,7 +505,20 @@ bool PortHandlerDynamixelHubBridge::ensureRemoteBaudRate(uint8_t service_id, int
         error != 0 || !readChannelSetting(service, service_id, &verified_channel, &current) ||
         verified_channel != channel || current != wanted) return false;
   }
-  return true;
+  // Channel 6 exposes both the configured baud (59) and the UART state
+  // (60 applied, 61 pending). A matching setting alone can precede apply.
+  if (channel != 6) return true;
+  PacketHandler *ph = PacketHandler::getPacketHandler(2.0);
+  for (unsigned attempt = 0; attempt < 3; ++attempt) {
+    uint8_t state[3], error = 0;
+    if (ph->readTxRx(&service, service_id, 59, sizeof(state), state, &error) != COMM_SUCCESS ||
+        error != 0) return false;
+    if (state[0] == wanted && state[1] == wanted && state[2] == 0) return true;
+    // Another client may have started this change before our first read.
+    resetOptimizedSync();
+    if (state[0] != wanted || state[2] != 1) return false;
+  }
+  return false;
 }
 
 bool PortHandlerDynamixelHubBridge::setBaudRate(const int baudrate)

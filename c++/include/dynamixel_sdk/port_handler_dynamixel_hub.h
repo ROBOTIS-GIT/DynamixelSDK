@@ -88,12 +88,15 @@ class WINDECLSPEC PortHandlerDynamixelHubBridge : public PortHandler
   void clearPort() override;
   void setPortName(const char *port_name) override;
   char *getPortName() override;
+  // Best effort. Success confirms local timing even if the HUB cannot confirm its setting.
   bool setBaudRate(const int baudrate) override;
   // Local timing only. Baud changes are rejected while a request is pending.
   bool setLocalBaudRate(int baudrate);
+  // Read the configured rate. The C5 UART may still be applying it.
   bool readRemoteBaudRate(uint8_t service_id, int *baudrate);
-  // Update local timing after verifying the remote baud rate. Reconfigure
-  // Optimized Sync after a channel change, even if its write ACK was lost.
+  // Verify the HUB setting before updating local timing. Channel 6 additionally
+  // requires C5's applied rate and a clear pending flag. Reconfigure Optimized
+  // Sync after a channel change, even if its write ACK was lost.
   bool setVerifiedBaudRate(uint8_t service_id, int baudrate);
   int getBaudRate() override;
   int getBytesAvailable() override;
