@@ -11,7 +11,7 @@ Changelog for package dynamixel_sdk
 * Added bounded receive failure capture and offline packet tests
 * The bundled Python modules use the ROS package version. The Python API is unchanged from 4.1.0
 * Rebuild C++ applications and plugins together for ABI 3. Custom packet handlers can omit unsupported Optimized Sync methods
-* ``PortHandler::is_using_`` is now atomic. Read its value instead of retaining a bool pointer or reference
+* Applications must serialize access to each port, including requests with separate transmit and receive calls
 * Contributors: Wonho Yun, Woojin Wie
 
 4.1.0 (2026-09-14)

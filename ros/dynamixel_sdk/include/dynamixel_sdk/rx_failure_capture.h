@@ -44,7 +44,11 @@ struct RxFailureCapture {
     current_failure = true;
   }
 };
+// Capture starts on the port selected at construction. A null sink or a
+// sink without a port leaves existing captures unchanged. Both the sink
+// and its port must outlive this scope.
 class WINDECLSPEC ScopedRxFailureCapture {
+  PortHandler * port_;
   RxFailureCapture * previous_;
 public:
   explicit ScopedRxFailureCapture(RxFailureCapture * sink) noexcept;

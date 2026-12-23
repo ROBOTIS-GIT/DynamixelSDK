@@ -46,65 +46,61 @@
 #endif
 
 #include <stdint.h>
-#include <atomic>
 #include <memory>
 
 namespace dynamixel
 {
 
+struct RxFailureCapture;
+namespace optimized_sync { class GroupTx; }
+
 ////////////////////////////////////////////////////////////////////////////////
-/// @brief The class for port control that inherits PortHandlerLinux, PortHandlerWindows, PortHandlerMac, or PortHandlerArduino
+/// @brief Base class for platform-specific ports.
+/// Applications must serialize access to each port, including the interval
+/// between sending a request and receiving its reply.
 ////////////////////////////////////////////////////////////////////////////////
 class WINDECLSPEC PortHandler
 {
  private:
   friend class GroupOptimizedSyncRead;
   friend class Protocol2PacketHandler;
+  friend class ScopedRxFailureCapture;
+  friend class optimized_sync::GroupTx;
 
   struct OptimizedSyncOwner
   {
-    std::atomic<bool> valid{true};
+    bool valid = true;
   };
   std::weak_ptr<OptimizedSyncOwner> optimized_sync_owner_;
 
-#if defined(ARDUINO_OpenRB)
-  // The stock OpenRB-150 sketch calls the SDK from the foreground only.
   bool optimized_sync_active_ = false;
-#else
-  std::atomic_flag optimized_sync_active_ = ATOMIC_FLAG_INIT;
-#endif
+  const optimized_sync::GroupTx *group_tx_ = nullptr;
+  RxFailureCapture *rx_failure_capture_ = nullptr;
 
  protected:
-  // Serialize Optimized Sync configuration, its users and HUB baud changes.
-  // Ordinary SDK calls never take this guard. A pending reply outlives it.
+  PortHandler() = default;
+  PortHandler(const PortHandler &) = delete;
+  PortHandler &operator=(const PortHandler &) = delete;
+
+  // Reject reentrant calls while a group configures the devices, handles
+  // a packet or changes the HUB baud rate. A reply can outlive this scope.
   class OptimizedSyncAccess
   {
    public:
     explicit OptimizedSyncAccess(PortHandler *port) : port_(nullptr)
     {
-      if (!port) return;
-#if defined(ARDUINO_OpenRB)
-      if (port->optimized_sync_active_) return;
+      if (!port || port->optimized_sync_active_) return;
       port->optimized_sync_active_ = true;
-#else
-      if (port->optimized_sync_active_.test_and_set(std::memory_order_acquire)) return;
-#endif
       port_ = port;
     }
 
     OptimizedSyncAccess(const OptimizedSyncAccess &) = delete;
     OptimizedSyncAccess &operator=(const OptimizedSyncAccess &) = delete;
     explicit operator bool() const { return port_ != nullptr; }
-    PortHandler *port() const { return port_; }
 
     ~OptimizedSyncAccess()
     {
-      if (!port_) return;
-#if defined(ARDUINO_OpenRB)
-      port_->optimized_sync_active_ = false;
-#else
-      port_->optimized_sync_active_.clear(std::memory_order_release);
-#endif
+      if (port_) port_->optimized_sync_active_ = false;
     }
 
    private:
@@ -129,7 +125,7 @@ class WINDECLSPEC PortHandler
   ////////////////////////////////////////////////////////////////////////////////
   static PortHandler *getPortHandler(const char *port_name);
 
-  std::atomic<bool> is_using_{false}; ///< Set from transmission until the reply is consumed.
+  bool is_using_ = false; ///< Set from transmission until the reply is consumed.
 
   virtual ~PortHandler() { }
 

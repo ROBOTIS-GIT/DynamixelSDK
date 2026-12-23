@@ -18,58 +18,66 @@
 #define DYNAMIXEL_SDK_OPT_SYNC_DISPATCH_H
 
 #include <tuple>
+#include "../../include/dynamixel_sdk/packet_handler.h"
 
 namespace dynamixel {
-class PacketHandler;
-
 namespace optimized_sync {
 
-// The group holds the port through the ACK and configuration update. A
-// virtual handler can forward its call to Protocol 2 exactly once. The
-// four TX signatures differ, and the tuple includes the port and buffer
-// pointers. Consume the matching call before any I/O can re-enter the SDK.
-template<class... Args>
+// The group holds the port through the ACK. Allow a virtual handler to
+// forward the same request to Protocol 2 once, before I/O can reenter it.
 class GroupTx
 {
-  using Key = std::tuple<Args...>;
-  static const Key *&pending()
+  using Key = std::tuple<uint8_t, uint16_t, uint16_t, uint8_t *, uint16_t, uint32_t>;
+
+  static Key key(uint8_t option, uint16_t address, uint16_t length, uint8_t *ids, uint16_t count)
   {
-#if defined(ARDUINO_OpenRB)
-    // Same foreground-only model as PortHandler::OptimizedSyncAccess.
-    static const Key *tx = nullptr;
-#else
-    static thread_local const Key *tx = nullptr;
-#endif
-    return tx;
+    return Key(option, address, length, ids, count, 0);
   }
 
-  Key key;
-  const Key *previous;
+  static Key key(uint16_t length, uint16_t count)
+  {
+    return Key(OPTIMIZED_SYNC_READ, 0, length, nullptr, count, 0);
+  }
+
+  static Key key(uint8_t *data, uint16_t length)
+  {
+    return Key(OPTIMIZED_SYNC_WRITE, 0, length, data, 0, 0);
+  }
+
+  static Key key(uint8_t *data, uint16_t length, uint16_t read_length, uint16_t count, uint32_t delay)
+  {
+    return Key(OPTIMIZED_SYNC_READ_AND_WRITE, read_length, length, data, count, delay);
+  }
+
+  PortHandler *port_;
+  Key request_;
 
  public:
-  static bool consume(Args... args)
+  template<class... Args>
+  explicit GroupTx(PortHandler *port, Args... args) : port_(port), request_(key(args...))
   {
-    const Key *&tx = pending();
-    if (!tx || *tx != Key(args...)) return false;
-    tx = nullptr;
-    return true;
+    port_->group_tx_ = this;
   }
 
-  explicit GroupTx(Args... args) : key(args...), previous(pending()) { pending() = &key; }
-  ~GroupTx() { pending() = previous; }
+  ~GroupTx() { port_->group_tx_ = nullptr; }
   GroupTx(const GroupTx &) = delete;
   GroupTx &operator=(const GroupTx &) = delete;
+
+  template<class... Args>
+  static bool consume(PortHandler *port, Args... args)
+  {
+    if (!port || !port->group_tx_ || port->group_tx_->request_ != key(args...)) return false;
+    port->group_tx_ = nullptr;
+    return true;
+  }
 };
 
 template<class... Args>
 inline int dispatch(PacketHandler *ph, int (PacketHandler::*fn)(Args...), Args... args)
 {
-  GroupTx<Args...> tx(args...);
+  GroupTx tx(args...);
   return (ph->*fn)(args...);
 }
-
-template<class... Args>
-inline bool consume(Args... args) { return GroupTx<Args...>::consume(args...); }
 
 }  // namespace optimized_sync
 }  // namespace dynamixel

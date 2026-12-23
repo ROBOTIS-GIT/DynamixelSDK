@@ -77,10 +77,9 @@ endif()
 
 enable_testing()
 add_executable(rx_failure_capture_test rx_failure_capture_test.cpp)
-find_package(Threads REQUIRED)
-target_link_libraries(rx_failure_capture_test PRIVATE ${_dxl_link_target} Threads::Threads)
+target_link_libraries(rx_failure_capture_test PRIVATE ${_dxl_link_target})
 add_test(NAME rx_failure_capture_packets COMMAND rx_failure_capture_test)
 
 add_executable(native_packet_test native_packet_test.cpp)
-target_link_libraries(native_packet_test PRIVATE ${_dxl_link_target} Threads::Threads)
+target_link_libraries(native_packet_test PRIVATE ${_dxl_link_target})
 add_test(NAME native_optimized_packets COMMAND native_packet_test)

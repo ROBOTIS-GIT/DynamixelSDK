@@ -105,12 +105,11 @@ ament_python_install_package(dynamixel_easy_sdk PACKAGE_DIR "src/dynamixel_easy_
 
 if(BUILD_TESTING)
   enable_testing()
-  find_package(Threads REQUIRED)
   add_executable(native_packet_test test/native_packet_test.cpp)
-  target_link_libraries(native_packet_test PRIVATE dynamixel_sdk Threads::Threads)
+  target_link_libraries(native_packet_test PRIVATE dynamixel_sdk)
   add_test(NAME native_optimized_packets COMMAND native_packet_test)
   add_executable(rx_failure_capture_test test/rx_failure_capture_test.cpp)
-  target_link_libraries(rx_failure_capture_test PRIVATE dynamixel_sdk Threads::Threads)
+  target_link_libraries(rx_failure_capture_test PRIVATE dynamixel_sdk)
   add_test(NAME rx_failure_capture_packets COMMAND rx_failure_capture_test)
   if(UNIX AND NOT APPLE)
     # A sourced ROS underlay can otherwise load an older SDK with the same SONAME.

@@ -7,7 +7,7 @@
 * Validate Optimized Sync response length and device ID order
 * Added packet capture for diagnosing communication failures
 * Rebuild C++ clients and plugins together for ABI 3. Custom packet handlers that do not implement Optimized Sync return COMM_NOT_AVAILABLE
-* PortHandler::is_using_ is now atomic. Read its value instead of retaining a bool pointer or reference
+* Applications must serialize access to each port, including requests with separate transmit and receive calls
 * ROS 2 packages include the new C++ APIs and retain the 4.1.0 Python API
 * The standalone C and Python SDKs remain at 4.1.0
 * Contributors: Wonho Yun, Woojin Wie

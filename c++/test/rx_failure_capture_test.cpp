@@ -83,7 +83,6 @@ public:
 };
 
 
-#include <thread>
 #include <dynamixel_sdk/rx_failure_capture.h>
 int main() {
  try {
@@ -119,11 +118,19 @@ int main() {
         current.stored_bytes == retained.stored_bytes && current.skip_stuffing == retained.skip_stuffing &&
         std::memcmp(current.bytes, retained.bytes, sizeof retained.bytes) == 0,
         "successful read retains snapshot without copy");
-  dynamixel::RxFailureCapture first,second;
-  auto run=[ph](dynamixel::RxFailureCapture & sink){MemoryPort p;sink.port=&p;uint8_t b[1024]={};dynamixel::ScopedRxFailureCapture scope(&sink);ph->rxPacket(&p,b,true);};
-  std::thread a(run,std::ref(first)),b(run,std::ref(second));a.join();b.join();
-  check(first.snapshot.sequence==1 && second.snapshot.sequence==1,"receiving thread isolation");
+  dynamixel::RxFailureCapture first, second;
+  first.port = &port;
+  second.port = &other;
+  {
+    dynamixel::ScopedRxFailureCapture outer(&first);
+    dynamixel::ScopedRxFailureCapture inner(&second);
+    ph->rxPacket(&port, packet, true);
+    check(first.snapshot.sequence == 1 && second.snapshot.sequence == 0,
+      "a capture on another port leaves the first scope active");
+    ph->rxPacket(&other, packet, true);
+    check(second.snapshot.sequence == 1, "the second port captures its own failure");
+  }
   check(port.sent.empty() && other.sent.empty(),"zero additional TX");
-  std::cout<<"PASS: scoped capture, port/thread isolation, bounded episode, success rearm, raw extent, no TX\n";
+  std::cout<<"PASS: scoped capture, port isolation, bounded episode, success rearm, raw extent, no TX\n";
  }catch(const std::exception&e){std::cerr<<e.what()<<"\n";return 1;}
 }

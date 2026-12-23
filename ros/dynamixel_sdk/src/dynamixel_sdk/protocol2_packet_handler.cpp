@@ -72,8 +72,6 @@ using namespace dynamixel;
 
 namespace
 {
-thread_local RxFailureCapture * scoped_failure_capture = nullptr;
-
 // txPacket has already updated the request length for byte stuffing.
 // The combined status has an eight-byte prefix followed by unstuffed slots.
 uint16_t optimizedRoundTripBytes(const uint8_t *packet, uint32_t slot_bytes)
@@ -116,8 +114,16 @@ int receiveMatchingStatus(Protocol2PacketHandler & handler, PortHandler * port,
 }
 
 dynamixel::ScopedRxFailureCapture::ScopedRxFailureCapture(RxFailureCapture * sink) noexcept
-: previous_(scoped_failure_capture) { scoped_failure_capture = sink; }
-dynamixel::ScopedRxFailureCapture::~ScopedRxFailureCapture() { scoped_failure_capture = previous_; }
+: port_(sink ? sink->port : nullptr),
+  previous_(port_ ? port_->rx_failure_capture_ : nullptr)
+{
+  if (port_) port_->rx_failure_capture_ = sink;
+}
+
+dynamixel::ScopedRxFailureCapture::~ScopedRxFailureCapture()
+{
+  if (port_) port_->rx_failure_capture_ = previous_;
+}
 
 Protocol2PacketHandler *Protocol2PacketHandler::unique_instance_ = new Protocol2PacketHandler();
 
@@ -341,14 +347,9 @@ int Protocol2PacketHandler::sendPacket(PortHandler *port, uint8_t *txpacket)
   uint16_t total_packet_length   = 0;
   uint16_t written_packet_length = 0;
 
-#if defined(ARDUINO_OpenRB)
   if (port->is_using_)
     return COMM_PORT_BUSY;
   port->is_using_ = true;
-#else
-  if (port->is_using_.exchange(true))
-    return COMM_PORT_BUSY;
-#endif
 
   // byte stuffing for header
   addStuffing(txpacket);
@@ -503,8 +504,8 @@ int Protocol2PacketHandler::rxPacket(PortHandler *port, uint8_t *rxpacket, bool 
   }
   port->is_using_ = false;
 
-  if (skip_stuffing && scoped_failure_capture && scoped_failure_capture->port == port)
-    scoped_failure_capture->observe(rxpacket, rx_length, wait_length, result, true);
+  if (skip_stuffing && port->rx_failure_capture_)
+    port->rx_failure_capture_->observe(rxpacket, rx_length, wait_length, result, true);
 
   if ((result == COMM_SUCCESS) && (false == skip_stuffing))
     removeStuffing(rxpacket);
@@ -1239,7 +1240,7 @@ int Protocol2PacketHandler::optimizedSyncConfigTx(PortHandler *port, uint8_t con
 {
   if (config_option != OPTIMIZED_SYNC_CONFIG_READ && config_option != OPTIMIZED_SYNC_CONFIG_WRITE)
     return COMM_TX_ERROR;
-  const bool grouped = optimized_sync::consume(port, config_option, address, length, id_list, id_count);
+  const bool grouped = optimized_sync::GroupTx::consume(port, config_option, address, length, id_list, id_count);
   OptimizedAccess access(grouped ? nullptr : port);
   if (!grouped && (!access || !port->optimized_sync_owner_.expired())) return COMM_PORT_BUSY;
   if (id_count == 0 || id_list == NULL)
@@ -1273,7 +1274,7 @@ int Protocol2PacketHandler::optimizedSyncConfigTx(PortHandler *port, uint8_t con
 
 int Protocol2PacketHandler::optimizedSyncReadTx(PortHandler *port, uint16_t read_data_length, uint16_t id_count)
 {
-  const bool grouped = optimized_sync::consume(port, read_data_length, id_count);
+  const bool grouped = optimized_sync::GroupTx::consume(port, read_data_length, id_count);
   OptimizedAccess access(grouped ? nullptr : port);
   if (!grouped && !access) return COMM_PORT_BUSY;
   if (id_count == 0)
@@ -1293,7 +1294,7 @@ int Protocol2PacketHandler::optimizedSyncReadTx(PortHandler *port, uint16_t read
 
 int Protocol2PacketHandler::optimizedSyncWriteTx(PortHandler *port, uint8_t *data_block, uint16_t data_block_length)
 {
-  const bool grouped = optimized_sync::consume(port, data_block, data_block_length);
+  const bool grouped = optimized_sync::GroupTx::consume(port, data_block, data_block_length);
   OptimizedAccess access(grouped ? nullptr : port);
   if (!grouped && (!access || !port->optimized_sync_owner_.expired())) return COMM_PORT_BUSY;
   if (data_block_length == 0 || data_block == NULL)
@@ -1322,8 +1323,8 @@ int Protocol2PacketHandler::optimizedSyncWriteTx(PortHandler *port, uint8_t *dat
 
 int Protocol2PacketHandler::optimizedSyncReadAndWriteTx(PortHandler *port, uint8_t *data_block, uint16_t data_block_length, uint16_t read_data_length, uint16_t id_count, uint32_t return_delay_usec)
 {
-  const bool grouped = optimized_sync::consume(port, data_block, data_block_length,
-                                                read_data_length, id_count, return_delay_usec);
+  const bool grouped = optimized_sync::GroupTx::consume(port, data_block, data_block_length,
+                                                       read_data_length, id_count, return_delay_usec);
   OptimizedAccess access(grouped ? nullptr : port);
   if (!grouped && (!access || !port->optimized_sync_owner_.expired())) return COMM_PORT_BUSY;
   if (data_block_length == 0 || data_block == NULL || id_count == 0)

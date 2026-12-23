@@ -24,7 +24,6 @@
 #include <iostream>
 #include <memory>
 #include <stdexcept>
-#include <thread>
 #include <type_traits>
 #include <vector>
 
@@ -99,6 +98,11 @@ public:
     return n;
   }
 };
+
+static_assert(std::is_same<decltype(MemoryPort::is_using_), bool>::value,
+  "PortHandler::is_using_ must remain a bool");
+static_assert(!std::is_copy_constructible<MemoryPort>::value &&
+  !std::is_copy_assignable<MemoryPort>::value, "port state cannot be copied");
 
 #if defined(__linux__) || defined(__APPLE__)
 using HubService = dynamixel::PortHandlerDynamixelHubService;
@@ -335,11 +339,8 @@ void testForwardedGroupTx()
     int optimizedSyncWriteTx(PortHandler *port, uint8_t *data, uint16_t length) override
     {
       auto *ph = getInstance();
-      int other = COMM_TX_FAIL;
-      std::thread contender([&]() {other = ph->optimizedSyncWriteTx(port, data, length);});
-      contender.join();
-      check(other == COMM_PORT_BUSY && ph->optimizedSyncWriteTx(port, data, length - 1) == COMM_PORT_BUSY,
-        "another thread or a different request cannot use the group's access");
+      check(ph->optimizedSyncWriteTx(port, data, length - 1) == COMM_PORT_BUSY,
+        "a different request cannot use the group's access");
       const int result = ph->optimizedSyncWriteTx(port, data, length);
       check(ph->optimizedSyncWriteTx(port, data, length) == COMM_PORT_BUSY,
         "a forwarder cannot use one call to send two packets");
@@ -367,34 +368,33 @@ void testForwardedGroupTx()
     port.sent.size() == 5, "one packet per forwarded operation");
 }
 
-void testConcurrentConfiguration()
+void testConfigurationAccess()
 {
+  using namespace dynamixel;
+  class Forwarder : public Protocol2PacketHandler
+  {
+  public:
+    Forwarder() : Protocol2PacketHandler(*getInstance()) {}
+    int optimizedSyncConfigTx(PortHandler *port, uint8_t option, uint16_t address,
+                              uint16_t length, uint8_t *ids, uint16_t count) override
+    {
+      GroupOptimizedSyncRead nested(port, getInstance());
+      check(nested.configureRead(ids, count, address, length) == COMM_PORT_BUSY,
+        "a nested group cannot reconfigure the port before the first send");
+      return getInstance()->optimizedSyncConfigTx(port, option, address, length, ids, count);
+    }
+  } handler;
   MemoryPort port;
-  auto * ph = dynamixel::Protocol2PacketHandler::getInstance();
-  dynamixel::GroupOptimizedSyncRead first(&port, ph), second(&port, ph);
+  auto *ph = Protocol2PacketHandler::getInstance();
+  GroupOptimizedSyncRead group(&port, &handler);
   uint8_t id = 1;
-  int result = COMM_TX_FAIL;
-  std::thread contender([&]() {result = second.configureRead(&id, 1, 700, 2);});
-  const int initial = first.configureRead(&id, 1, 700, 2);
-  contender.join();
-  check(((initial == COMM_SUCCESS && result == COMM_PORT_BUSY) ||
-    (initial == COMM_PORT_BUSY && result == COMM_SUCCESS)) && port.sent.size() == 1,
-    "concurrent groups cannot both configure the same port");
-
-  first.clearParam();
-  second.clearParam();
   check(ph->optimizedSyncConfigTx(&port, OPTIMIZED_SYNC_CONFIG_READ, 700, 2, &id, 1) ==
-    COMM_SUCCESS && first.configureRead(&id, 1, 700, 2) == COMM_PORT_BUSY,
+    COMM_SUCCESS && group.configureRead(&id, 1, 700, 2) == COMM_PORT_BUSY && port.is_using_,
     "a direct configuration must finish before a group can take over");
-  std::thread receiver([&]() {
-      uint8_t reply[1024] = {};
-      result = ph->rxPacket(&port, reply, true);
-    });
-  const int retry = first.configureRead(&id, 1, 700, 2);
-  receiver.join();
-  check(result == COMM_SUCCESS && (retry == COMM_SUCCESS ||
-    (retry == COMM_PORT_BUSY && first.configureRead(&id, 1, 700, 2) == COMM_SUCCESS)) &&
-    port.sent.size() == 3, "take over once the direct configuration reply is consumed");
+  uint8_t reply[1024] = {};
+  check(ph->rxPacket(&port, reply, true) == COMM_SUCCESS &&
+    group.configureRead(&id, 1, 700, 2) == COMM_SUCCESS && port.sent.size() == 2,
+    "take over once the direct configuration reply is consumed");
 }
 
 void testSlowOptimizedPort()
@@ -506,7 +506,7 @@ int main()
     testReplySlots();
     testOptimizedPortOwnership();
     testForwardedGroupTx();
-    testConcurrentConfiguration();
+    testConfigurationAccess();
     testSlowOptimizedPort();
     testUnstuffedStatus();
     testOptimizedWireLength();
