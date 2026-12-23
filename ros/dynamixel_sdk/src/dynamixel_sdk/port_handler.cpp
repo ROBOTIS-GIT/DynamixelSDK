@@ -16,11 +16,16 @@
 
 /* Author: zerom, Ryu Woon Jung (Leon) */
 
+#include <memory>
+#include <string.h>
+
 #if defined(__linux__)
 #include "port_handler.h"
+#include "port_handler_dynamixel_hub.h"
 #include "port_handler_linux.h"
 #elif defined(__APPLE__)
 #include "port_handler.h"
+#include "port_handler_dynamixel_hub.h"
 #include "port_handler_mac.h"
 #elif defined(_WIN32) || defined(_WIN64)
 #define WINDLLEXPORT
@@ -35,6 +40,19 @@ using namespace dynamixel;
 
 PortHandler *PortHandler::getPortHandler(const char *port_name)
 {
+#if defined(__linux__) || defined(__APPLE__)
+  const auto starts_with = [port_name](const char *prefix) {
+    return strncmp(port_name, prefix, strlen(prefix)) == 0;
+  };
+  // Ownership passes to the caller through the existing raw-pointer API.
+  using Port = std::unique_ptr<PortHandler>;
+  if (starts_with(dynamixel_hub::kServicePrefix))
+    return Port(new PortHandlerDynamixelHubService(port_name)).release();
+  if (starts_with(dynamixel_hub::kDefaultPrefix) || starts_with(dynamixel_hub::kTcpPrefix) ||
+      starts_with(dynamixel_hub::kUdpPrefix))
+    return Port(new PortHandlerDynamixelHubBridge(port_name)).release();
+#endif
+
 #if defined(__linux__)
   return (PortHandler *)(new PortHandlerLinux(port_name));
 #elif defined(__APPLE__)

@@ -67,6 +67,7 @@ bool PortHandlerMac::openPort()
 
 void PortHandlerMac::closePort()
 {
+  resetOptimizedSync();
   if(socket_fd_ != -1)
     close(socket_fd_);
   socket_fd_ = -1;

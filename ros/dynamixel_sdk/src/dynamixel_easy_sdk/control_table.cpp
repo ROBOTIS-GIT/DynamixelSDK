@@ -14,6 +14,8 @@
 //
 // Author: Hyungyu Kim
 
+// The OpenRB-150 Arduino core builds every source under src with C++11.
+#if !defined(ARDUINO_OpenRB) || __cplusplus >= 201703L
 #include <stdexcept>
 
 #include "dynamixel_easy_sdk/control_table.hpp"
@@ -122,3 +124,4 @@ const std::map<std::string, ControlTableItem> & ControlTable::getControlTable(ui
   return result.first->second;
 }
 }  // namespace dynamixel
+#endif

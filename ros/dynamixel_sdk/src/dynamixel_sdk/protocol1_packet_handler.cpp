@@ -572,7 +572,8 @@ int Protocol1PacketHandler::writeTxOnly(PortHandler *port, uint8_t id, uint16_t 
   //memcpy(&txpacket[PKT_PARAMETER0+1], data, length);
 
   result = txPacket(port, txpacket);
-  port->is_using_ = false;
+  if (result == COMM_SUCCESS)
+    port->is_using_ = false;
 
   free(txpacket);
   //delete[] txpacket;
@@ -659,7 +660,8 @@ int Protocol1PacketHandler::regWriteTxOnly(PortHandler *port, uint8_t id, uint16
   //memcpy(&txpacket[PKT_PARAMETER0+1], data, length);
 
   result = txPacket(port, txpacket);
-  port->is_using_ = false;
+  if (result == COMM_SUCCESS)
+    port->is_using_ = false;
 
   free(txpacket);
   //delete[] txpacket;

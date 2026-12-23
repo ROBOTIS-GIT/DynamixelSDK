@@ -46,15 +46,76 @@
 #endif
 
 #include <stdint.h>
+#include <memory>
 
 namespace dynamixel
 {
 
+struct RxFailureCapture;
+namespace optimized_sync { class GroupTx; }
+
 ////////////////////////////////////////////////////////////////////////////////
-/// @brief The class for port control that inherits PortHandlerLinux, PortHandlerWindows, PortHandlerMac, or PortHandlerArduino
+/// @brief Base class for platform-specific ports.
+/// Applications must serialize access to each port, including the interval
+/// between sending a request and receiving its reply.
 ////////////////////////////////////////////////////////////////////////////////
 class WINDECLSPEC PortHandler
 {
+ private:
+  friend class GroupOptimizedSyncRead;
+  friend class Protocol2PacketHandler;
+  friend class ScopedRxFailureCapture;
+  friend class optimized_sync::GroupTx;
+
+  struct OptimizedSyncOwner
+  {
+    bool valid = true;
+  };
+  std::weak_ptr<OptimizedSyncOwner> optimized_sync_owner_;
+
+  bool optimized_sync_active_ = false;
+  const optimized_sync::GroupTx *group_tx_ = nullptr;
+  RxFailureCapture *rx_failure_capture_ = nullptr;
+
+ protected:
+  PortHandler() = default;
+  PortHandler(const PortHandler &) = delete;
+  PortHandler &operator=(const PortHandler &) = delete;
+
+  // Reject reentrant calls while a group configures the devices, handles
+  // a packet or changes the HUB baud rate. A reply can outlive this scope.
+  class OptimizedSyncAccess
+  {
+   public:
+    explicit OptimizedSyncAccess(PortHandler *port) : port_(nullptr)
+    {
+      if (!port || port->optimized_sync_active_) return;
+      port->optimized_sync_active_ = true;
+      port_ = port;
+    }
+
+    OptimizedSyncAccess(const OptimizedSyncAccess &) = delete;
+    OptimizedSyncAccess &operator=(const OptimizedSyncAccess &) = delete;
+    explicit operator bool() const { return port_ != nullptr; }
+
+    ~OptimizedSyncAccess()
+    {
+      if (port_) port_->optimized_sync_active_ = false;
+    }
+
+   private:
+    PortHandler *port_;
+  };
+
+  /// Serialize transport changes with I/O. Flushing input is not a reset.
+  void resetOptimizedSync()
+  {
+    if (const auto owner = optimized_sync_owner_.lock())
+      owner->valid = false;
+    optimized_sync_owner_.reset();
+    is_using_ = false;
+  }
+
  public:
   static const int DEFAULT_BAUDRATE_ = 57600; ///< Default Baudrate
 
@@ -64,7 +125,7 @@ class WINDECLSPEC PortHandler
   ////////////////////////////////////////////////////////////////////////////////
   static PortHandler *getPortHandler(const char *port_name);
 
-  bool   is_using_; ///< shows whether the port is in use
+  bool is_using_ = false; ///< Set from transmission until the reply is consumed.
 
   virtual ~PortHandler() { }
 
