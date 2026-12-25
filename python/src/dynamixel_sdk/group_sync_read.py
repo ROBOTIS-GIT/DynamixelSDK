@@ -188,7 +188,8 @@ class GroupSyncRead:
         if (address < self.start_address) or (self.start_address + self.data_length - data_length < address):
             return False
 
-        return True
+        # An ID added after the last group read has no data yet.
+        return address - self.start_address + data_length <= len(self.data_dict[dxl_id])
 
     def getData(self, dxl_id, address, data_length):
         if not self.isAvailable(dxl_id, address, data_length):
