@@ -20,6 +20,7 @@
 # Author: Hyungyu Kim
 
 from enum import IntEnum
+from typing import Union
 
 
 class DxlError(IntEnum):
@@ -50,13 +51,13 @@ class DxlError(IntEnum):
 
 class DxlRuntimeError(Exception):
 
-    def __init__(self, dxl_error: DxlError):
-        if isinstance(dxl_error, DxlError):
-            self.dxl_error = dxl_error
-            message = getErrorMessage(dxl_error)
-        else:
+    def __init__(self, dxl_error: Union[int, str]):
+        # Packet handlers return integer status codes, including in group operations.
+        try:
+            self.dxl_error = DxlError(dxl_error) if isinstance(dxl_error, int) else None
+        except ValueError:
             self.dxl_error = None
-            message = str(dxl_error)
+        message = getErrorMessage(self.dxl_error) if self.dxl_error is not None else str(dxl_error)
         super().__init__(message)
 
 
