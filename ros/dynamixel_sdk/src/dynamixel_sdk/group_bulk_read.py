@@ -181,7 +181,8 @@ class GroupBulkRead:
         if (address < start_addr) or (start_addr + self.data_dict[dxl_id][PARAM_NUM_LENGTH] - data_length < address):
             return False
 
-        return True
+        # An ID added after the last group read has no data yet.
+        return address - start_addr + data_length <= len(self.data_dict[dxl_id][PARAM_NUM_DATA])
 
     def getData(self, dxl_id, address, data_length):
         if not self.isAvailable(dxl_id, address, data_length):
