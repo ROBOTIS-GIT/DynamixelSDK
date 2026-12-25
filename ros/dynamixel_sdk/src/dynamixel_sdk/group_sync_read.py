@@ -146,6 +146,9 @@ class GroupSyncRead:
         if result != COMM_SUCCESS:
             return result
 
+        if len(raw_data) != rx_param_length:
+            return COMM_RX_CORRUPT
+
         raw_data = bytearray(raw_data)
         start_index = 0
 
@@ -154,6 +157,7 @@ class GroupSyncRead:
             dxl_id = raw_data[start_index + 1]
             if dxl_id not in valid_ids:
                 return COMM_RX_CORRUPT
+            valid_ids.remove(dxl_id)
 
             self.data_dict[dxl_id] = bytearray(raw_data[start_index + 2 : start_index + 2 + self.data_length])
             start_index += self.data_length + 4

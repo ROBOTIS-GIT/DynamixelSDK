@@ -132,13 +132,12 @@ class GroupBulkRead:
         if result != COMM_SUCCESS:
             return result
 
-        valid_ids = set(self.data_dict.keys())
+        # A missing ID would expose its previous reading as current.
+        if set(raw_data) != set(self.data_dict):
+            return COMM_RX_CORRUPT
 
         # Map received data to each Dynamixel ID
         for dxl_id, data in raw_data.items():
-            if dxl_id not in valid_ids:
-                return COMM_RX_CORRUPT
-
             expected_length = self.data_dict[dxl_id][PARAM_NUM_LENGTH]
             received_length = len(data)
 
