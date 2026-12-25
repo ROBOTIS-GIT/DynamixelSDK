@@ -58,7 +58,7 @@ class GroupBulkWrite:
         if dxl_id in self.data_list:  # dxl_id already exist
             return False
 
-        if len(data) > data_length:  # input data is longer than set
+        if len(data) != data_length:
             return False
 
         self.data_list[dxl_id] = [data, start_address, data_length]
@@ -84,7 +84,7 @@ class GroupBulkWrite:
         if dxl_id not in self.data_list:  # NOT exist
             return False
 
-        if len(data) > data_length:  # input data is longer than set
+        if len(data) != data_length:
             return False
 
         self.data_list[dxl_id] = [data, start_address, data_length]
