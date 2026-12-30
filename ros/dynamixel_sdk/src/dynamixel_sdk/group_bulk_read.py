@@ -85,7 +85,7 @@ class GroupBulkRead:
             self.makeParam()
 
         if self.ph.getProtocolVersion() == 1.0:
-            return self.ph.bulkReadTx(self.port, self.param, len(self.data_dict.keys()) * 3, False)
+            return self.ph.bulkReadTx(self.port, self.param, len(self.data_dict.keys()) * 3)
         else:
             return self.ph.bulkReadTx(self.port, self.param, len(self.data_dict.keys()) * 5, False)
 
