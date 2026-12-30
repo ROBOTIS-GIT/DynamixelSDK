@@ -246,7 +246,10 @@ void Protocol2PacketHandler::removeStuffing(uint8_t *packet)
   index = PKT_INSTRUCTION;
   for (i = 0; i < packet_length_in - 2; i++)  // except CRC
   {
-    if (packet[i+PKT_INSTRUCTION] == 0xFD && packet[i+PKT_INSTRUCTION+1] == 0xFD && packet[i+PKT_INSTRUCTION-1] == 0xFF && packet[i+PKT_INSTRUCTION-2] == 0xFF)
+    // Compaction may have overwritten the bytes behind the input cursor.
+    if (index >= PKT_INSTRUCTION + 2 && i + 1 < packet_length_in - 2 &&
+        packet[index - 2] == 0xFF && packet[index - 1] == 0xFF &&
+        packet[PKT_INSTRUCTION + i] == 0xFD && packet[PKT_INSTRUCTION + i + 1] == 0xFD)
     {   // FF FF FD FD
       packet_length_out--;
       i++;
